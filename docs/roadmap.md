@@ -78,18 +78,20 @@ repository's side:
 | Phase | What the owner can test at the end | Built here |
 |---|---|---|
 | 1. Paper mode | A paper TWAP on dev; nothing is sent | Nothing |
-| 2. The Safes | Create the system on a testnet with three test keys; run the verifier page; queue a two-key action and veto it with one key; add a second chain with two keys | Fork harness; bootstrap contract; setup plan; both Delays with expiration; veto role; verifier page |
-| 3. Guarded swaps by hand | Whitelist a token on testnet; swap both ways with the Ledger; see a refused trade with its reason; pause; clear the pause with two keys | Registry; guard swap; approver; v3-style adapter; whitelisting with the factory list and references; removal; pause and pause role; must-fail list |
-| 4. Limits | Trip the loss lock; buy an unlisted token under the allowance; withdraw the allowance; whitelist a v4-only token and meet its buy limit; watch a feed fall back | Loss lock and measured book; new-token limit; degen path, allowance and sale-only reference; allowance withdrawal; weak references and their buy limit; feed check; remaining adapters |
-| 5. The app key | Arm a TWAP on testnet without touching the Ledger; stop everything; receive alerts; see the gas top-up | Signer (test instance, test key); app key in the role; gas allowance; event catalogue |
-| 6. Moving funds | Bridge between two testnets; meet the fee cap; a Kraken deposit on a fork | Bridge function with its rules, chain list and fee budget; Kraken allowance |
-| 7. Range orders | Rest a limit as a range, far from the price too; a ladder; principal and fees booked apart | Range open and close; position manager policy; NFT refusals |
-| 8. Hyperliquid | Deposit within the allowance on testnet; trade through an agent; withdraw back; stop-everything empties free collateral | HyperEVM Safe; CoreWriter policy with action checks; deposit function; signer's order policy and loss counter; testnet soak |
-| 9. Go-live | Small real funds on Robinhood Chain first; keys to their places; Hyperliquid last | Audit and its fixes; source verified; live key project and signer; independent alerts per chain |
+| 2. Range orders and swaps from the owner's own wallet (owner, 2026-11-25: pulled forward, so illiquid positions can be sold before the multisig is ready) | Rest a sell limit as a range from their own wallet, close it, and see the sale and its fees booked apart | Nothing: the browser wallet signs, and no custom contract is involved |
+| 3. The Safes | Create the system on a testnet with three test keys; run the verifier page; queue a two-key action and veto it with one key; add a second chain with two keys | Fork harness; bootstrap contract; setup plan; both Delays with expiration; veto role; verifier page |
+| 4. Guarded swaps by hand | Whitelist a token on testnet; swap both ways with the Ledger; see a refused trade with its reason; pause; clear the pause with two keys | Registry; guard swap; approver; v3-style adapter; whitelisting with the factory list and references; removal; pause and pause role; must-fail list |
+| 5. Limits | Trip the loss lock; buy an unlisted token under the allowance; withdraw the allowance; whitelist a v4-only token and meet its buy limit; watch a feed fall back | Loss lock and measured book; new-token limit; degen path, allowance and sale-only reference; allowance withdrawal; weak references and their buy limit; feed check; remaining adapters |
+| 6. The app key | Arm a TWAP on testnet without touching the Ledger; stop everything; receive alerts; see the gas top-up | Signer (test instance, test key); app key in the role; gas allowance; event catalogue |
+| 7. Moving funds | Bridge between two testnets; meet the fee cap; a Kraken deposit on a fork | Bridge function with its rules, chain list and fee budget; Kraken allowance |
+| 8. Range orders through the Safe | Arm a ladder on a testnet Safe and watch it reload by itself, resting far from the price too | Range open and close in the guard; position manager policy; NFT refusals |
+| 9. Hyperliquid | Deposit within the allowance on testnet; trade through an agent; withdraw back; stop-everything empties free collateral | HyperEVM Safe; CoreWriter policy with action checks; deposit function; signer's order policy and loss counter; testnet soak |
+| 10. Go-live | Small real funds on Robinhood Chain first; keys to their places; Hyperliquid last | Audit and its fixes; source verified; live key project and signer; independent alerts per chain |
 
-What each phase builds here, in detail:
+What each phase builds here, in detail (phases 1 and 2 are the tracker's
+alone and build nothing here):
 
-2. **The Safes.** The fork test harness: a Safe, Roles and Delay
+3. **The Safes.** The fork test harness: a Safe, Roles and Delay
    deployment on a fork of each chain, a policy applied, the allowed list
    passing and the must-fail list reverting; the acceptance test
    everything else is measured against. The **bootstrap contract** that
@@ -106,7 +108,7 @@ What each phase builds here, in detail:
    Chain (2026-11-12) hold the Safe 1.4.1 stack, Roles 2.1.1, Delay 1.1.1
    and the factories at their canonical addresses, read from the chain.
    Security-critical: the bootstrap, the setup plan, the policy.
-3. **Guarded swaps by hand.** The registry (the lists, the references
+4. **Guarded swaps by hand.** The registry (the lists, the references
    with the factory check, the bands by depth and the averaging periods,
    who can change what), the guard's swap (the floor and its fallback,
    the one-sided bands, the direct-sender rule, exact approvals, the
@@ -119,7 +121,7 @@ What each phase builds here, in detail:
    that read the modifier's events (no subgraph on Robinhood Chain); the
    policies for Base, Ethereum and Robinhood Chain as far as swaps go.
    Security-critical: all of it.
-4. **Limits.** The loss lock and the measured book; the new-token buy
+5. **Limits.** The loss lock and the measured book; the new-token buy
    limit; the degen path with its allowance and the sale-only reference;
    the allowance withdrawal on the stablecoin list; weak references
    (Uniswap v4 by live quote) with their buy limit; the price-feed check
@@ -127,7 +129,7 @@ What each phase builds here, in detail:
    settle here on a fork: time-weighted depth on those two adapters, and
    whether Aerodrome's v2-style oracle gives a short average at all.
    Security-critical: all of it.
-5. **The app key.** The KMS signer service (ADR-001, the app's key): the
+6. **The app key.** The KMS signer service (ADR-001, the app's key): the
    only identity that can ask KMS to sign; never send twice; for the app
    key, only transactions to the Roles modifier and the Delays;
    `withdrawAllowance` refused outright; no EVM allowlist, caps or price
@@ -141,19 +143,19 @@ What each phase builds here, in detail:
    Roles' executions, the registry's and the guard's events, the
    loss-lock trip among them). Security-critical: the signer, the policy
    change.
-6. **Moving funds.** The guard's bridge function with its per-bridge
+7. **Moving funds.** The guard's bridge function with its per-bridge
    rules, the token-and-chain mapping, the destination-chain list, the
    per-hop fee cap and the fee budget; the cross-token route off
    Robinhood Chain (USDG to USDC through Across), its call shape
    confirmed on testnet first; `sendToExchange` under the Kraken
    allowance, with the address pinned per chain. Security-critical: all
    of it.
-7. **Range orders.** The guard's range open on v3-style managers and on
+8. **Range orders through the Safe.** The guard's range open on v3-style managers and on
    Uniswap v4's PositionManager, and the v4 close; the position manager's
    close functions in the policy, every address field pinned to the
    Safe; the refusal of a position manager as a token and the typed
    position approval. Security-critical: all of it.
-8. **Hyperliquid on testnet, the Safe as the account** (decided
+9. **Hyperliquid on testnet, the Safe as the account** (decided
    2026-11-05; ADR-001's Verify step 1): the same-address Safe, Roles and
    Delay on HyperEVM testnet; the CoreWriter policy scoped as `Calldata`
    with the version-and-action check on every payload and no order
@@ -182,7 +184,7 @@ What each phase builds here, in detail:
    trading screen in the tracker (portfolio-tools ADR-014).
    Security-critical: the policy, the deposit function, the signer's
    order policy.
-9. **Go-live in stages** (owner, 2026-11-12). **The audit** of the
+10. **Go-live in stages** (owner, 2026-11-12). **The audit** of the
    guard, the registry, the approver and the bootstrap, its findings
    closed in the fork suite, before any real funds pass through them.
    **The source verified** on the explorers, so that Rabby, Pilot and the
@@ -201,7 +203,7 @@ What each phase builds here, in detail:
    funds, on Robinhood Chain first, until the owner is confident; then
    the vault and third keys go to their locations, with their seed
    backups placed, and the book moves in; Hyperliquid last, after phase
-   8's soak, with the balance at trading size.
+   9's soak, with the balance at trading size.
 
 To verify along the way (ADR-002, "To verify on a fork or testnet"): the
 quote and fallback mechanics per pool kind; the bootstrap construction;
@@ -210,7 +212,7 @@ delegation; the Chainlink feed addresses, update rules and sequencer feed
 on Robinhood Chain; and the measurement in the quant-research repository
 that confirms the bands and averaging periods.
 
-After phase 9, in this repository: the custody slice that signs only
+After phase 10, in this repository: the custody slice that signs only
 orders the owner approved with a passkey, and the blocking review session
 before deploys (both in the ideas below).
 

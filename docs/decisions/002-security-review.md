@@ -504,7 +504,10 @@ which a genuine trade is refused are in portfolio-tools'
   the pool's price and the reference. Why the rule existed is the
   reviewer's reading: it dates from when the check relied on the pool's
   price alone. On a weak-reference token only the pool's price is
-  available, which is a recorded residual.
+  available, so the rule stays there for now. Open with the owner: it
+  seems to protect nothing there either, since a pushed pool defeats the
+  side check at any distance, and most Robinhood Chain tokens are
+  weak-reference ones.
 
 ### D25. Documentation
 

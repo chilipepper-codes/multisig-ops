@@ -352,7 +352,9 @@ session notes):
     history (amended 2026-11-25, ADR-002 D24): the side check against both
     prices is what protects, and a resting order far from the price is a
     valid order. On a weak-reference token only the pool's price is
-    available, which is a recorded residual. The direct-sender rule
+    available, so the distance rule stays there for now; whether it
+    protects anything there is open with the owner (a pushed pool defeats
+    the side check at any distance). The direct-sender rule
     applies as for a swap. A hooked v4 pool is whitelisted for range
     orders only by two keys after a look at the hook, since a hook can
     touch position liquidity; for swaps the outcome check makes the hook
@@ -937,7 +939,7 @@ session notes):
   privilege, and the verifier page checks its code hash for that reason.
   The verify
   script, the same read-back plus the must-fail list on a fork, is the
-  harness's own check (build phase 2) run against a live Safe: the app
+  harness's own check (build phase 3) run against a live Safe: the app
   runs it in its simulation backend at creation, and it can be run from
   this repository by hand, once per Safe, never per transaction; the
   on-chain limits are the control per trade.
@@ -961,7 +963,7 @@ session notes):
   June 2025 phishing campaign that converted some 1,200 accounts into
   attacker-controlled 1-of-1 multi-sigs with one signature has nothing to
   sign with here. The owner's condition: validated thoroughly on testnet
-  before any live funds (build phase 8).
+  before any live funds (build phase 9).
 - **Control is CoreWriter, scoped by Roles, with no custom code.**
   CoreWriter has one function, `sendRawAction(bytes)`, and the payload is
   one version byte, a three-byte action id, then the ABI-encoded
@@ -1006,7 +1008,7 @@ session notes):
   deregisters the previous one, and agents expire, so the CoreWriter
   approval is redone on a schedule and carries a name where the interface
   allows. Which interface the owner trades in is a testnet question
-  (roadmap phase 8): Hyperliquid's own interfaces are built for an agent
+  (roadmap phase 9): Hyperliquid's own interfaces are built for an agent
   the master approves in the browser, which a Safe cannot sign, so each
   option has to be tried.
   The engine's orders pass the signer's order policy, which gains a
@@ -1127,7 +1129,7 @@ session notes):
   confirms the scoping of an empty-calldata call (Roles evaluates the
   condition tree on a target entry whatever the calldata; on 2.1.1 the
   entry is keyed under selector `0x00000000`). Residual: the allowance per week per chain, sized for gas (Ethereum higher than the L2s), is what a compromised app or a stolen home key adds to its take; while the signer is intact a compromised app can only burn it as fees, since the signer signs for the app key only transactions to the Roles modifier and the Delays. Consequences and story 20 count it.
-- **The signer service** (build phase 5; slimmed 2026-11-10 after the
+- **The signer service** (build phase 6; slimmed 2026-11-10 after the
   owner's question of what it buys over the chain's own checks; amended
   2026-11-25, ADR-002 D22). The
   engine never signs: it sends the signer an intent (chain, account,
