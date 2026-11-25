@@ -1129,7 +1129,8 @@ session notes):
   confirms the scoping of an empty-calldata call (Roles evaluates the
   condition tree on a target entry whatever the calldata; on 2.1.1 the
   entry is keyed under selector `0x00000000`). Residual: the allowance per week per chain, sized for gas (Ethereum higher than the L2s), is what a compromised app or a stolen home key adds to its take; while the signer is intact a compromised app can only burn it as fees, since the signer signs for the app key only transactions to the Roles modifier and the Delays. Consequences and story 20 count it.
-- **The signer service** (build phase 6; slimmed 2026-11-10 after the
+- **The signer service** (build phase 2 for the trading wallet, phase 6
+  for the Safe's app key; slimmed 2026-11-10 after the
   owner's question of what it buys over the chain's own checks; amended
   2026-11-25, ADR-002 D22). The
   engine never signs: it sends the signer an intent (chain, account,
@@ -1143,7 +1144,16 @@ session notes):
   of anything that can push a branch. The same signer code runs as a
   **test instance** in dev with a **test key** that is a role member only
   on testnet and fork Safes; hermetic and fork tests use a fake signer
-  with an anvil key. Its EVM-side checks of the first draft (an allowlist, caps, a
+  with an anvil key. **One wallet is the exception to "the chain is the
+  policy": a trading wallet the signer holds** (amended 2026-11-25,
+  ADR-002 D26; portfolio-tools' `kms-eoa` account, build phase 2). Nothing
+  on chain bounds it, so for its key the signer signs only an exact
+  approval to a listed router, a swap through a listed router it can read
+  (the token sold on its list, the output a listed stablecoin or ETH, the
+  recipient the wallet, the minimum at least its own quote from the
+  token's listed pool less a tolerance), and a transfer to an address on
+  the wallet's destination list; the lists are the signer's own
+  configuration, deployed by the owner. Its EVM-side checks of the first draft (an allowlist, caps, a
   price check) duplicated Roles, the registry's limits and the guard's
   checks and are dropped: on EVM the chain is the policy. What it keeps,
   because nothing else can do it: **never send twice**, one nonce per

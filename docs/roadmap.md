@@ -78,7 +78,7 @@ repository's side:
 | Phase | What the owner can test at the end | Built here |
 |---|---|---|
 | 1. Paper mode | A paper TWAP on dev; nothing is sent | Nothing |
-| 2. Range orders and swaps from the owner's own wallet (owner, 2026-11-25: pulled forward, so illiquid positions can be sold before the multisig is ready) | Rest a sell limit as a range from their own wallet, close it, and see the sale and its fees booked apart | Nothing: the browser wallet signs, and no custom contract is involved |
+| 2. A trading wallet held by the signer (owner, 2026-11-25: pulled forward, so illiquid positions can be sold before the multisig is ready) | Send a token to the wallet, arm a TWAP that sells it, stop it, sweep the stablecoins to a listed address | The signer service with the trading-wallet policy; its test instance and test key; the live key in the signer's own cloud project |
 | 3. The Safes | Create the system on a testnet with three test keys; run the verifier page; queue a two-key action and veto it with one key; add a second chain with two keys | Fork harness; bootstrap contract; setup plan; both Delays with expiration; veto role; verifier page |
 | 4. Guarded swaps by hand | Whitelist a token on testnet; swap both ways with the Ledger; see a refused trade with its reason; pause; clear the pause with two keys | Registry; guard swap; approver; v3-style adapter; whitelisting with the factory list and references; removal; pause and pause role; must-fail list |
 | 5. Limits | Trip the loss lock; buy an unlisted token under the allowance; withdraw the allowance; whitelist a v4-only token and meet its buy limit; watch a feed fall back | Loss lock and measured book; new-token limit; degen path, allowance and sale-only reference; allowance withdrawal; weak references and their buy limit; feed check; remaining adapters |
@@ -86,10 +86,28 @@ repository's side:
 | 7. Moving funds | Bridge between two testnets; meet the fee cap; a Kraken deposit on a fork | Bridge function with its rules, chain list and fee budget; Kraken allowance |
 | 8. Range orders through the Safe | Arm a ladder on a testnet Safe and watch it reload by itself, resting far from the price too | Range open and close in the guard; position manager policy; NFT refusals |
 | 9. Hyperliquid | Deposit within the allowance on testnet; trade through an agent; withdraw back; stop-everything empties free collateral | HyperEVM Safe; CoreWriter policy with action checks; deposit function; signer's order policy and loss counter; testnet soak |
-| 10. Go-live | Small real funds on Robinhood Chain first; keys to their places; Hyperliquid last | Audit and its fixes; source verified; live key project and signer; independent alerts per chain |
+| 10. Go-live | Small real funds on Robinhood Chain first; keys to their places; Hyperliquid last | Audit and its fixes; source verified; the Safe's app key in the signer's project; independent alerts per chain |
 
-What each phase builds here, in detail (phases 1 and 2 are the tracker's
-alone and build nothing here):
+What each phase builds here, in detail (phase 1 is the tracker's alone):
+
+2. **A trading wallet held by the signer** (ADR-002 D26). The KMS signer
+   service, earlier than first planned: the only identity that can ask
+   KMS to sign; never send twice; and the **trading-wallet policy**, since
+   nothing on chain bounds this wallet. For the wallet's key it signs only
+   an exact approval to a listed router, a swap through a listed router it
+   can read (the token sold on its list, the output a listed stablecoin or
+   ETH, the recipient the wallet, the minimum at least its own quote from
+   the token's listed pool less a tolerance), and a transfer to an address
+   on the wallet's destination list. The lists and the tolerance are the
+   signer's own configuration, deployed by the owner. It runs first as the
+   **test instance** in dev with a **test key**, then as the live instance
+   with the **live key in the signer's own cloud project**, which the
+   tracker's deployer cannot touch. The first routers it must read:
+   Uniswap's Universal Router (v4 on Robinhood Chain, v2 on Base) and
+   Aerodrome's router on Base. To decide at build: reading each router's
+   calldata by strict templates (the reviewer's recommendation), or a
+   small outcome-checking helper contract, which would be contract code
+   for the owner to read. Security-critical: all of it.
 
 3. **The Safes.** The fork test harness: a Safe, Roles and Delay
    deployment on a fork of each chain, a policy applied, the allowed list
@@ -129,9 +147,8 @@ alone and build nothing here):
    settle here on a fork: time-weighted depth on those two adapters, and
    whether Aerodrome's v2-style oracle gives a short average at all.
    Security-critical: all of it.
-6. **The app key.** The KMS signer service (ADR-001, the app's key): the
-   only identity that can ask KMS to sign; never send twice; for the app
-   key, only transactions to the Roles modifier and the Delays;
+6. **The app key.** The signer of phase 2 gains the Safe's app key: for
+   that key, only transactions to the Roles modifier and the Delays;
    `withdrawAllowance` refused outright; no EVM allowlist, caps or price
    check, since the chain is the policy there. In this phase it runs as
    the **test instance** in dev with the **test key**, a role member only
@@ -189,8 +206,9 @@ alone and build nothing here):
    closed in the fork suite, before any real funds pass through them.
    **The source verified** on the explorers, so that Rabby, Pilot and the
    explorers decode the owner's own calls (owner, 2026-11-25: closed
-   source hides names, not policy). **The live key and the signer in
-   their own cloud project**, which the tracker's deployer cannot touch.
+   source hides names, not policy). **The Safe's app key added to the
+   signer's own cloud project**, which the tracker's deployer cannot touch
+   and which holds the trading wallet's key since phase 2.
    **Monitoring** (owner, 2026-11-05: yes; shape decided 2026-11-13: the
    tracker's): the runbook for the independent channel per chain, set up
    once by the owner on the Safe and module addresses, covering the veto

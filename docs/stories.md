@@ -219,6 +219,7 @@ is the bound story 10 points to, and it is kept current with the design.
 | Blocking | Either (vault or third for the pause) | No funds: pause, zeroed allowances, tightened bands. Undoing takes two keys and the delay |
 | Home and vault both coerced | Two keys | Everything after the delay, unless the third key vetoes |
 | Compromised app at Safe creation | None | A planted module, unless the verifier page is used |
+| The trading wallet held by the signer (story 27) | App access | Unwanted sales at about the fair price, and a sweep to one of my own listed addresses. Everything in the wallet only if the signer's own project is compromised |
 
 Reading it: "Either" means the home key or the app key. An app hacker
 gets the "Either" rows and the Hyperliquid row. A wrench attacker gets
@@ -374,3 +375,16 @@ row.
     code on it. It shows the expected setup transaction hash to compare on
     the Ledger (ADR-002 D21). Residual: it has to be used; a compromised
     app at creation plants a module that waits until the Safe is funded.
+
+27. **A trading wallet the signer holds can only sell, and only pay me.**
+    A wallet whose key the signer keeps, for selling a token by a TWAP
+    before the multisig exists (portfolio-tools' `kms-eoa` account). The
+    signer signs for it only an exact approval to a listed router, a swap
+    through a listed router with the output a listed stablecoin or ETH, the
+    recipient the wallet and the minimum at least the signer's own quote
+    less a tolerance, and a transfer to an address on the wallet's
+    destination list; I change those lists in the signer, not in the app
+    (ADR-002 D26). Residual: nothing on chain bounds this wallet, so a
+    compromised app can sell what is in it at about the fair price, and a
+    compromised signer project takes all of it; I fund it only with what I
+    am selling.

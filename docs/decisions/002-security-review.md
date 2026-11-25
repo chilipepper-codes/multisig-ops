@@ -516,6 +516,49 @@ which a genuine trade is refused are in portfolio-tools'
   the execution stories in portfolio-tools. Both are kept current with the
   design.
 
+### D26. A trading wallet held by the signer, sell-only (owner, 2026-11-25, after the review)
+
+- The owner wants a wallet whose key the signer holds (portfolio-tools'
+  `kms-eoa` account), built right after paper mode: send it a token, sell
+  the token by a TWAP, sweep the proceeds, repeat. It is for selling
+  illiquid positions before the multisig is ready, and may see little use
+  after.
+- Nothing on chain bounds such a wallet, so the signer's policy is the
+  only line. For the wallet's key the signer signs only:
+  - an approval for the exact amount of one swap, to a listed router;
+  - a swap through a listed router that it can read, where the token sold
+    is on its list, the output is a listed stablecoin or ETH, the recipient
+    is the wallet, and the minimum output is at least the signer's own
+    quote from that token's listed pool, less a tolerance (the tolerance's
+    value is to set per token);
+  - a transfer to an address on the wallet's destination list.
+- The lists and the tolerance live in the signer's own configuration,
+  which the owner deploys. The app cannot change them.
+- Why sell-only with listed destinations: it is all the owner needs from
+  this wallet, and it means a compromised app or a hijacked login can at
+  worst sell the wallet's tokens at about the fair price and send the
+  balance to one of the owner's own addresses. Without it, anything that
+  can reach the signer as the executor could empty the wallet, and D22's
+  accepted risk (anything that can deploy to dev can drive the app key
+  within its on-chain limits) would have no limit at all here.
+- The key is a separate KMS key in the signer's own cloud project, so that
+  project and the live signer exist from this phase, not from go-live.
+- Cost: selling a new token starts with the owner adding it, and its pool,
+  to the signer's list.
+- Residual: unwanted sales, each up to the tolerance under the signer's
+  quote; where the listed pool keeps no price history (Uniswap v4, Uniswap
+  v2) that quote is the pool's live price, so someone already holding the
+  token on the pool's scale could push it first; and everything in the
+  wallet if the signer's own project is compromised. The owner bounds all
+  three by funding only what is being sold.
+- To decide at build: the signer reads each listed router's calldata by
+  strict templates (reviewer's recommendation, no custom contract), or
+  swaps go through a small outcome-checking helper contract.
+- Facts checked (2026-11-25, Uniswap's deployments page): Uniswap v4's
+  PoolManager, Quoter and Universal Router are deployed on Robinhood Chain
+  and on Base; no Robinhood Chain testnet is listed, so that chain is
+  tested on a private fork.
+
 ## Measurements
 
 Reviewer, 2026-11-25. One event, so these set starting values, not final
