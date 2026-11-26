@@ -205,8 +205,9 @@ which a genuine trade is refused are in portfolio-tools'
 
 - Per chain, the registry sums each swap's shortfall against the reference
   (value given minus value received, both at reference prices, when
-  positive) over a rolling 3-day window (window length accepted by the
-  owner, 2026-11-26). Buys above the reference count as well as sales below
+  positive) over a rolling 3-day window (the owner's final word on the
+  window and the percentage waits on the simulation in Measurements,
+  2026-11-26). Buys above the reference count as well as sales below
   it. Fees and price impact count. There is no credit for good trades,
   since credit could be farmed from the average's lag.
 - When the window's total passes the owner's percentage of the chain's
@@ -216,7 +217,10 @@ which a genuine trade is refused are in portfolio-tools'
   (accepted by the owner, 2026-11-26). Sales stay possible within the
   band. A trip emits an event and raises an alert.
 - The percentage is per chain and adjustable in the app: lowering takes one
-  key, raising takes two keys and the delay. A small dollar minimum keeps a
+  key, raising takes two keys and the delay. **Proposed default: 8%**
+  (reviewer, from the simulation in Measurements, to confirm): under the
+  deep sale band, so one skim sale of the whole book trips it, and far
+  above what honest trading counted in the moves replayed. A small dollar minimum keeps a
   tiny book from locking on dust.
 - **Measured book:** a stored total per chain. It goes down by itself on
   every outflow through the guard (a bridge out, a Hyperliquid or Kraken
@@ -771,6 +775,93 @@ Gap between pool and feed:
 - Decompiling an unverified contract took one command and under a second:
   closed source hides names, not policy. Source verification goes back on
   the roadmap, for go-live.
+
+### The loss lock against recent pumps and dumps (reviewer, 2026-11-26)
+
+The owner asked, before approving the lock's parameters, which honest buys
+and sells would have tripped it.
+
+- **What was replayed.** 31 moves since 2026-08-01, on pools that keep a
+  price history: 9 on Ethereum, 11 on Base, 7 on Robinhood Chain and 4 on
+  HyperEVM. Pumps of +13% to +203% and dumps of -2% to -73%, each inside
+  three hours, found from CoinGecko's on-chain candles. For each, about
+  300 past blocks across the move were read from an archive node: the
+  pool's price, its own average over the chain's averaging period, and
+  its active liquidity. From those comes what the lock would have counted
+  for a buy in the middle of a pump or a sale in the middle of a dump.
+- **Lag hardly counts.** The pool's live price against its own short
+  average, in the direction that hurts the trade: the median across the
+  31 moves is 0.00%, the usual 90th percentile 0.14%, the worst 90th
+  percentile 1.4%, and the worst single reading 7.6% (PEPE/WETH on
+  Ethereum on 2026-10-29). At no sampled moment did lag alone reach a
+  band, so the band would have refused none of these trades for being
+  late.
+- **What counts is the trade's own cost: the pool fee plus its price
+  impact.** Medians across the moves, as a share of the amount traded:
+
+  | Pool's active depth | Moves | $10k in one swap | $50k in 10 slices | $200k in 20 slices |
+  |---|---|---|---|---|
+  | under $400k | 15 | 5.8% | 3.3% | 5.7% |
+  | $400k to $3M | 12 | 1.6% | 0.9% | 1.6% |
+  | over $3M | 4 | 0.3% | 0.2% | 0.3% |
+
+  A swap of $50k in one go in a pool under $400k of depth usually meets
+  the band instead, and is split.
+- **What trips it.** The lock trips when the amount traded in three days,
+  times its average cost, passes the percentage of the book. In multiples
+  of the chain's book turned over inside three days, at the $200k column's
+  costs:
+
+  | Lock at | Pools under $400k | $400k to $3M | Over $3M |
+  |---|---|---|---|
+  | 2% | 0.4 | 1.3 | 6.7 |
+  | 5% | 0.9 | 3.1 | 17 |
+  | 8% | 1.4 | 5.0 | 27 |
+  | 10% | 1.8 | 6.3 | 33 |
+
+  Examples from the replay: leaving $200k of PONS on Robinhood Chain in
+  the middle of its -39% dump of 2026-08-05, in 20 slices, counts 5.7%,
+  $11,400, which trips a 5% lock on a chain book under $228k and an 8%
+  lock under $143k. Buying $50k of SWAP on HyperEVM in the middle of its
+  +203% pump of 2026-08-23, in 10 slices, counts 2.5%, $1,250. Leaving
+  $200k of UNI on Ethereum on 2026-10-29 counts 0.4%, $800.
+- **What an attack counts.** Each leg of a lap can move the whole book and
+  loses a band on it: 5% on a buy and 10% on a sale for a deep token, 15%
+  and 30% for a thin one. The lock trips after the trade that crosses it,
+  and sales stay open. So the first lap on the whole book is the same for
+  any percentage under 10%: a book in deep tokens loses the 10% sale, a
+  book in stablecoins the 5% buy and then the 10% sale. From 10% up, a
+  book in deep tokens gives a second lap. A percentage under the deep sale
+  band therefore costs nothing against the whole-book lap; what it gives
+  away is room for smaller repeated laps, up to the percentage plus the
+  trade that crosses it.
+- **Proposed from this: a default of 8%, on the 3-day window** (to
+  confirm). It sits under the deep sale band, so one skim sale of the
+  whole book trips it, and it leaves honest trading 1.4 times the book in
+  the thinnest pools, 5 times in middling ones and 27 times in deep ones
+  inside three days. A shorter window would shorten an honest lock-out
+  and give a coercer who stays one more round per window.
+- **Limits of this.** The moments are sampled evenly through each move,
+  not chosen as a trader reacting to a jump would choose them. Sliced
+  costs assume the pool refills between slices. Depth is the pool's
+  active liquidity at the sampled block; against the exchange's own quoter
+  at two past blocks the estimate was within 0.5 points up to a 7%
+  impact. One pool per token is counted, and a route across several pools
+  costs less. Four HyperEVM pools of another design could not be read. For
+  pools whose oracle history was too short, the average was rebuilt from
+  the price at earlier blocks. The full table is in the review session's
+  files and belongs in the quant-research measurement.
+- **Seen on the way.** On 2026-10-29 at 20:36 UTC the Ethereum USDC/WETH
+  pool read 11% above Chainlink's ETH/USD feed, while the feed was fresh.
+  A second probe that day saw up to 22% on the USDC pool and 30% on a USDT
+  pool for about an hour, with Base and Robinhood Chain within 1%. The
+  cause was not looked into. Under D4 the feed is dropped in such an hour
+  and the pool's own average rules, so a buy of ETH on Ethereum would
+  have paid the pool's price with nothing refusing it. It is a question
+  of its own in the quant-research measurement.
+- Base's block time went from 2 seconds to 0.2 on 2026-11-05, and
+  Robinhood Chain's averaged 0.1 seconds in August and 0.34 on 2026-11-26.
+  Periods are in seconds, so the defaults do not move with it.
 
 ## Considered and not taken
 

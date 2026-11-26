@@ -582,8 +582,10 @@ session notes):
     **The loss lock replaces the whitelisted-path notional** (owner's
     idea, 2026-11-25, ADR-002 D5). The registry sums each swap's shortfall
     against the reference (value given minus value received, both at
-    reference prices, when positive) over a rolling 3-day window (window
-    length accepted by the owner, 2026-11-26). Buys above the
+    reference prices, when positive) over a rolling 3-day window (the
+    owner's final word on the window and on the percentage, 8% proposed
+    as the default, waits on the simulation in ADR-002's Measurements).
+    Buys above the
     reference count as well as sales below it; fees and price impact
     count; there is no credit for good trades. When the total passes the
     owner's percentage of the chain's measured book, only moves toward
