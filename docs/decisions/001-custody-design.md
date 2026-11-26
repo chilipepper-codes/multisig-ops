@@ -1145,15 +1145,17 @@ session notes):
   **test instance** in dev with a **test key** that is a role member only
   on testnet and fork Safes; hermetic and fork tests use a fake signer
   with an anvil key. **One wallet is the exception to "the chain is the
-  policy": a trading wallet the signer holds** (amended 2026-11-25,
-  ADR-002 D26; portfolio-tools' `kms-eoa` account, build phase 2). Nothing
-  on chain bounds it, so for its key the signer signs only an exact
-  approval to a listed router, a swap through a listed router it can read
-  (the token sold on its list, the output a listed stablecoin or ETH, the
-  recipient the wallet, the minimum at least its own quote from the
-  token's listed pool less a tolerance), and a transfer to an address on
-  the wallet's destination list; the lists are the signer's own
-  configuration, deployed by the owner. Its EVM-side checks of the first draft (an allowlist, caps, a
+  policy": a trading wallet the signer holds** (amended 2026-11-25 and
+  2026-11-26, ADR-002 D26; portfolio-tools' `kms-eoa` account, build
+  phase 2). Nothing on chain bounds it, so for its key the signer signs
+  only an exact approval to a listed router, a swap through a listed
+  router it can read with the wallet as recipient, and a transfer to an
+  address on the wallet's destination list. A swap of a token on the
+  signer's list must return at least the signer's own quote from that
+  token's listed pool, less a tolerance; a buy of any other token counts
+  against a per-window budget. It is not sell-only (owner, 2026-11-26).
+  The lists and the budget are the signer's own configuration, deployed
+  by the owner. Its EVM-side checks of the first draft (an allowlist, caps, a
   price check) duplicated Roles, the registry's limits and the guard's
   checks and are dropped: on EVM the chain is the policy. What it keeps,
   because nothing else can do it: **never send twice**, one nonce per

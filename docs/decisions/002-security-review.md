@@ -516,41 +516,45 @@ which a genuine trade is refused are in portfolio-tools'
   the execution stories in portfolio-tools. Both are kept current with the
   design.
 
-### D26. A trading wallet held by the signer, sell-only (owner, 2026-11-25, after the review)
+### D26. A trading wallet held by the signer (owner, 2026-11-25 and 2026-11-26, after the review)
 
 - The owner wants a wallet whose key the signer holds (portfolio-tools'
   `kms-eoa` account), built right after paper mode: send it a token, sell
-  the token by a TWAP, sweep the proceeds, repeat. It is for selling
-  illiquid positions before the multisig is ready, and may see little use
-  after.
+  the token by a TWAP, sweep the proceeds, repeat. Its first use is selling
+  illiquid positions before the multisig is ready. Later it is the owner's
+  path for "degen" activity from a plain wallet, buying included.
 - Nothing on chain bounds such a wallet, so the signer's policy is the
   only line. For the wallet's key the signer signs only:
   - an approval for the exact amount of one swap, to a listed router;
-  - a swap through a listed router that it can read, where the token sold
-    is on its list, the output is a listed stablecoin or ETH, the recipient
-    is the wallet, and the minimum output is at least the signer's own
-    quote from that token's listed pool, less a tolerance (the tolerance's
-    value is to set per token);
-  - a transfer to an address on the wallet's destination list.
-- The lists and the tolerance live in the signer's own configuration,
-  which the owner deploys. The app cannot change them.
-- Why sell-only with listed destinations: it is all the owner needs from
-  this wallet, and it means a compromised app or a hijacked login can at
-  worst sell the wallet's tokens at about the fair price and send the
-  balance to one of the owner's own addresses. Without it, anything that
-  can reach the signer as the executor could empty the wallet, and D22's
-  accepted risk (anything that can deploy to dev can drive the app key
-  within its on-chain limits) would have no limit at all here.
+  - a swap through a listed router that it can read, with the wallet as the
+    recipient. Where the token bought or sold is on the signer's list with
+    its pool, the minimum output must be at least the signer's own quote
+    from that pool, less a tolerance (set per token). Where it is not, a
+    buy counts against a per-window budget for unlisted tokens, valued by
+    what is spent, and a sale passes on the app's minimum (the budget and
+    this split are the reviewer's proposal, to confirm);
+  - a transfer to an address on the wallet's destination list (agreed by
+    the owner, 2026-11-26).
+- The lists, the tolerance and the budget live in the signer's own
+  configuration, which the owner deploys. The app cannot change them.
+- **Not sell-only** (owner, 2026-11-26): the reviewer first proposed a
+  wallet that could only sell into a stablecoin or ETH. The owner dropped
+  that, to keep the app's order types available for buying from this
+  wallet.
+- What that changes: a buy of a worthless coin is as good as a transfer
+  out, so the destination list alone no longer bounds a compromised app.
+  The budget for unlisted tokens is what bounds it then, as the degen
+  allowance does on the Safe. Listing a token with its pool gives its
+  trades the price check and takes them out of the budget.
 - The key is a separate KMS key in the signer's own cloud project, so that
   project and the live signer exist from this phase, not from go-live.
-- Cost: selling a new token starts with the owner adding it, and its pool,
-  to the signer's list.
-- Residual: unwanted sales, each up to the tolerance under the signer's
-  quote; where the listed pool keeps no price history (Uniswap v4, Uniswap
-  v2) that quote is the pool's live price, so someone already holding the
-  token on the pool's scale could push it first; and everything in the
-  wallet if the signer's own project is compromised. The owner bounds all
-  three by funding only what is being sold.
+- Residual, per window: the unlisted-token budget; unlisted holdings sold
+  for too little; on listed tokens, trades up to the tolerance from the
+  signer's quote. Where a listed pool keeps no price history (Uniswap v4,
+  Uniswap v2) that quote is the pool's live price, so someone holding the
+  token on the pool's scale could push it first. Everything in the wallet,
+  if the signer's own project is compromised. The owner bounds all of it
+  by what the wallet is funded with.
 - To decide at build: the signer reads each listed router's calldata by
   strict templates (reviewer's recommendation, no custom contract), or
   swaps go through a small outcome-checking helper contract.

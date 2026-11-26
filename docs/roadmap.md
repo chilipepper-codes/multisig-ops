@@ -95,10 +95,11 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    KMS to sign; never send twice; and the **trading-wallet policy**, since
    nothing on chain bounds this wallet. For the wallet's key it signs only
    an exact approval to a listed router, a swap through a listed router it
-   can read (the token sold on its list, the output a listed stablecoin or
-   ETH, the recipient the wallet, the minimum at least its own quote from
-   the token's listed pool less a tolerance), and a transfer to an address
-   on the wallet's destination list. The lists and the tolerance are the
+   can read with the wallet as recipient, and a transfer to an address on
+   the wallet's destination list. A swap of a token on its list must
+   return at least its own quote from the token's listed pool less a
+   tolerance; a buy of any other token counts against a per-window budget.
+   It is not sell-only (owner, 2026-11-26). The lists and the budget are the
    signer's own configuration, deployed by the owner. It runs first as the
    **test instance** in dev with a **test key**, then as the live instance
    with the **live key in the signer's own cloud project**, which the
