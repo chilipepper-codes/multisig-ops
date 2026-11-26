@@ -64,7 +64,7 @@ reason, and ADR-001 reads as the current design. In short:
 - **Security-critical pull requests are the exception: the owner reads
   them before any merge.** That covers all contract code and the signer.
   The Roles policy and the setup plan are treated the same way
-  (reviewer's starting value, to confirm).
+  (accepted by the owner, 2026-11-26).
 - **Agents work on testnets and private forks with the test key, never on
   a mainnet.**
 - **Every pull request body ends with its Manual testing section.**
@@ -100,7 +100,13 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    return at least its own quote from the token's listed pool less a
    tolerance; a buy of any other token counts against a per-window budget.
    It is not sell-only (owner, 2026-11-26). The lists and the budget are the
-   signer's own configuration, deployed by the owner. It runs first as the
+   signer's own configuration, deployed by the owner. **No rule may
+   strand the wallet's funds**: a transfer of any token to a listed
+   destination, an approval set back to zero and the cancelling of a
+   stuck transaction are signed whatever the trading rules say, and a
+   break-glass script lets the owner sign with the key from their own
+   cloud identity, without the service; it is rehearsed here, on the test
+   key and once on the live wallet before it is funded. It runs first as the
    **test instance** in dev with a **test key**, then as the live instance
    with the **live key in the signer's own cloud project**, which the
    tracker's deployer cannot touch. The first routers it must read:
@@ -220,8 +226,8 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    thresholds from the first transaction, with all three keys kept at
    home through the testing period; every story exercised with small
    funds, on Robinhood Chain first, until the owner is confident; then
-   the vault and third keys go to their locations, with their seed
-   backups placed, and the book moves in; Hyperliquid last, after phase
+   the vault and third keys go to their locations, and the book moves
+   in; Hyperliquid last, after phase
    9's soak, with the balance at trading size.
 
 To verify along the way (ADR-002, "To verify on a fork or testnet"): the
@@ -342,8 +348,7 @@ accepting a maker that is not one of its wallets: an idea below.
   the live policy, since routers and protocols move.
 - **A wrench-attack and key-loss drill**: a written runbook and a dry run
   for both (the one-key veto and the pause during the Delay window;
-  rebuilding a key from its seed backup; recovering with the off-site
-  key), repeated yearly.
+  replacing a lost key with the two others), repeated yearly.
 - **The brokerage side**: IBKR's own user permissions (a trading-only
   secondary user; withdrawals only by the primary with its own second
   factor) are the analogue of the role there; worth configuring as part of

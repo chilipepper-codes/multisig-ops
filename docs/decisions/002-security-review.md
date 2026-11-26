@@ -4,9 +4,11 @@
 ran from 2026-11-14 to 2026-11-25 against ADR-001 and
 portfolio-tools ADR-014 as they stood in multisig-ops PR 2 and
 portfolio-tools PR 100. Nothing is built. ADR-001 is edited in place to
-read as the current design; this record holds the reasons. Where a detail
-below is marked *reviewer's starting value, to confirm*, the reviewer chose
-it and the owner has not confirmed it explicitly.
+read as the current design; this record holds the reasons. On 2026-11-26
+the owner read the details the reviewer had chosen without an explicit
+answer, and accepted or changed them; each says where it stands. Where a
+detail is still marked *to confirm*, the reviewer chose it and the owner
+has not answered yet.
 
 Vocabulary used here and in the amended ADR-001: the **reference pool** is
 what ADR-001 called the backstop pool; the **floor** is what the reference
@@ -115,14 +117,37 @@ which a genuine trade is refused are in portfolio-tools'
   ceiling on what a buy pays. Selling above the reference or buying below
   it is never refused.
 - **Sale band:** 10% for a deep reference pool, 30% for a thin one. **Buy
-  band:** half the sale band (reviewer's starting value, to confirm). The
+  band:** half the sale band (reviewer's starting value; the owner asked
+  for the reasons on 2026-11-26 and has not decided). The
   registry picks the tier from the depth it measures at whitelisting; the
   threshold between tiers is a registry parameter.
+- **Why the buy band is narrower** (reviewer):
+  - A sale can be forced: a crash, a failing token, a stop. It has to go
+    through while the price falls faster than the average follows, so the
+    sale band is as wide as the measurements allow. A buy is never
+    forced. A refused buy waits for the average, at most one averaging
+    period, and what it misses is the first seconds of a rise.
+  - The buy band is the most one buy can lose. A book resting in
+    stablecoins has nothing to sell, so a key holder's first move against
+    it is a buy at the top of the band, in a pool they pushed. With equal
+    bands that one trade is worth up to 10% of what is spent on a deep
+    token and 30% on a thin one; at half, 5% and 15%. The loss lock trips
+    only after that trade.
+  - What it would have cost in the measured crash (Measurements): on Base
+    nothing; on Ethereum one block, 12 seconds, when the pool bounced
+    8.5% above its 60-second average. A 10% buy band would have refused
+    no buy on either chain.
+  - The cost in general: buying a deep token that rises more than 5%
+    inside its averaging period, or a thin one that rises more than 15%,
+    waits for up to that period.
+  - The alternative is equal bands, one number per tier. It is simpler,
+    and it doubles the one-trade figure above. Either way the buy band is
+    a registry parameter the owner sets.
 - Tightening a band takes one key, at once; widening takes two keys and the
   delay.
 - **Averaging period:** deep pools 20 seconds on Base and 60 on Ethereum;
   thin pools 10 and 30. Robinhood Chain uses Base's values until it is
-  measured (reviewer's starting value, to confirm). A v3-style pool's
+  measured (accepted by the owner, 2026-11-26). A v3-style pool's
   history ticks once per second and Robinhood Chain's blocks are about 0.1
   seconds, so periods are in seconds, not blocks.
 - **Why an average at all.** A time-weighted average cannot be moved inside
@@ -154,8 +179,8 @@ which a genuine trade is refused are in portfolio-tools'
   buy if it is more than 3% above. The band is then measured against the
   feed instead of the short average.
 - The feed is trusted only while it is fresh and agrees with the reference
-  pool's own short average within the **agreement margin** (3%, reviewer's
-  starting value, to confirm). This one test is two-sided, because a feed
+  pool's own short average within the **agreement margin** (3%, accepted
+  by the owner, 2026-11-26). This one test is two-sided, because a feed
   reading far too low would otherwise loosen the sale check. Otherwise the
   swap falls back at once to the short-average rule (D3), so a stale or
   paused feed never blocks a trade.
@@ -180,15 +205,15 @@ which a genuine trade is refused are in portfolio-tools'
 
 - Per chain, the registry sums each swap's shortfall against the reference
   (value given minus value received, both at reference prices, when
-  positive) over a rolling 3-day window (window length: reviewer's starting
-  value, to confirm). Buys above the reference count as well as sales below
+  positive) over a rolling 3-day window (window length accepted by the
+  owner, 2026-11-26). Buys above the reference count as well as sales below
   it. Fees and price impact count. There is no credit for good trades,
   since credit could be farmed from the average's lag.
 - When the window's total passes the owner's percentage of the chain's
   **measured book**, only moves toward safety are allowed until the window
   rolls: anything into a stablecoin, a token into ETH.
   Stablecoin-to-stablecoin swaps and buy-side range opens shut too
-  (reviewer's starting value, to confirm). Sales stay possible within the
+  (accepted by the owner, 2026-11-26). Sales stay possible within the
   band. A trip emits an event and raises an alert.
 - The percentage is per chain and adjustable in the app: lowering takes one
   key, raising takes two keys and the delay. A small dollar minimum keeps a
@@ -196,12 +221,37 @@ which a genuine trade is refused are in portfolio-tools'
 - **Measured book:** a stored total per chain. It goes down by itself on
   every outflow through the guard (a bridge out, a Hyperliquid or Kraken
   deposit, an allowance withdrawal). It goes up only on a refresh, which
-  recounts the Safe's stablecoins, ETH and whitelisted tokens at their
-  reference or feed prices. Anyone can refresh, and a swap refreshes it
-  first when it is more than a day old (owner: one transaction, not two, at
-  a critical moment). It leaves out never-whitelisted tokens, tokens in
-  their new-token period, weak-reference tokens (reviewer's starting value,
-  to confirm) and everything off the chain, so it errs low.
+  recounts the Safe's stablecoins, ETH and whitelisted tokens. A token
+  with a full reference counts at its reference or feed price. A
+  weak-reference token (D9) counts at what its reference pool would pay
+  for the whole balance now, the same live quote its sales are checked
+  against. A swap refreshes the book first when it is more than a day old
+  (owner: one transaction, not two, at a critical moment). It leaves out
+  never-whitelisted tokens, tokens in their new-token period and
+  everything off the chain, so it errs low.
+- **Weak-reference tokens count** (owner, 2026-11-26, replacing the
+  reviewer's exclusion). Trading tokens whose only pool is a Uniswap v4
+  pool is a normal use, and on Robinhood Chain they can be most of the
+  book. Left out, the book would read near zero there, and the lock's
+  percentage of it would be an amount that ordinary trading passes. A
+  swap of a weak-reference token adds nothing to the window's total by
+  itself: its result is checked against the live quote for its own size
+  (D9), so there is no shortfall to count.
+- **Who may refresh** (reviewer's addition with that change, to confirm):
+  a trader-role key, sent directly under the direct-sender rule (D2), or
+  a swap. The first design let anyone refresh, which was safe while every
+  counted price was an average. A live quote can be moved inside one
+  transaction: a stranger's contract could borrow, push a v4 pool,
+  refresh and repay, and the book would read whatever they chose.
+- **Residual of counting them.** Someone with real money can still raise
+  a weak-reference token's quote for the moment of a refresh, in a
+  transaction of their own just before it, or by parking money in the
+  pool of a token they made. The quote for the whole balance cannot
+  exceed what the pool really holds, so each dollar of false book takes
+  a dollar held in the pool, and it raises the lock's room by the lock's
+  percentage of that dollar, until the next refresh. If this proves too
+  loose, the next step is to count such a token at the lower of two
+  quotes taken a set time apart.
 - **Why** (the owner's idea). Every lap of a skim needs a buy, so shutting
   buys once losses show stops repetition, while honest trading has no buy
   limit until it is losing money.
@@ -235,8 +285,8 @@ which a genuine trade is refused are in portfolio-tools'
 
 ### D7. References
 
-- A token can have up to three references (reviewer's starting value, to
-  confirm). **Re-pointing adds a reference; it never replaces one.** Adding
+- A token can have up to three references (accepted by the owner,
+  2026-11-26). **Re-pointing adds a reference; it never replaces one.** Adding
   takes the home key and the one-hour registry timer, with the on-chain
   checks at activation. Removing a reference takes two keys.
 - Depth is measured averaged over the same period as the price (a v3-style
@@ -349,7 +399,7 @@ which a genuine trade is refused are in portfolio-tools'
 
 - `sendToExchange` falls under a per-window **Kraken allowance** with the
   Hyperliquid allowance's bookkeeping and controls. The pause sets it to
-  zero with the others (reviewer's starting value, to confirm).
+  zero with the others (accepted by the owner, 2026-11-26).
 - **Why.** Kraken's settings lock blocks settings changes, not trading, so
   a balance there can be traded away under coercion. There is no Master Key
   on the account (owner), so the lock cannot be removed at once.
@@ -426,15 +476,22 @@ which a genuine trade is refused are in portfolio-tools'
   keeps funds off such chains. Only chains where every address in the
   creation data holds the expected code qualify.
 
-### D20. Seed backups
+### D20. Seed backups: outside this design (owner, 2026-11-26)
 
-- Each key has a seed backup kept away from home and away from its own key.
-  A backup that shares a place with another key makes that place worth two
-  keys, so the runbook chooses the places with that in mind; a separate
-  deposit box, or a split backup, avoids it (this caveat is the reviewer's
-  addition, to confirm).
-- **Why.** The veto only holds the line. Evicting an attacker who took
-  devices needs the owner to rebuild the keys.
+- The review asked for a seed backup of each key, kept away from home and
+  away from its own key. The owner withdrew it: each key has a
+  fire-resistant steel backup kept beside it, the three keys in three
+  places are the redundancy, and where keys and backups are kept is key
+  management, which this design does not specify.
+- What the design relies on, whatever the storage: any two keys recover
+  after the delay, by replacing the third or by withdrawing everything
+  (ADR-001, the everyday path). One key alone can pause and veto; it
+  cannot move funds or evict anyone.
+- **Residual, accepted.** A backup beside its key is lost or taken with
+  it. An attacker who takes two keys that way leaves the owner one key:
+  enough to hold the line with the pause and the veto for as long as it
+  takes, not enough to recover the funds. Two places lost to accident
+  leave the funds locked for good.
 
 ### D21. Verifier page
 
@@ -499,15 +556,39 @@ which a genuine trade is refused are in portfolio-tools'
 
 ### D24. Range orders
 
-- The "within a few tick spacings" rule is dropped where the reference has
-  history. What protects is that the range sits on the correct side of both
-  the pool's price and the reference. Why the rule existed is the
-  reviewer's reading: it dates from when the check relied on the pool's
-  price alone. On a weak-reference token only the pool's price is
-  available, so the rule stays there for now. Open with the owner: it
-  seems to protect nothing there either, since a pushed pool defeats the
-  side check at any distance, and most Robinhood Chain tokens are
-  weak-reference ones.
+- **No distance rule on the favourable side, for any token** (owner,
+  2026-11-25 for tokens whose reference has history, 2026-11-26 for
+  weak-reference tokens too). A sale may rest any distance above the
+  price and a buy any distance below it: a resting order far from the
+  price is a valid order. The "within a few tick spacings" rule is gone.
+  Why it existed is the reviewer's reading: it dates from when the check
+  relied on the pool's price alone, and it protected nothing, since a
+  pushed pool defeats the side check at any distance.
+- **What stays is the check on the unfavourable side** (the owner's
+  framing, 2026-11-26: an order must not be created across the price).
+  - Against the pool's own price it holds by construction. A single-sided
+    range lies wholly on one side of the pool's price, or the mint takes
+    the other token. The guard requires the whole amount offered to be
+    taken, so a range the price has entered reverts.
+  - Against the reference, where the token has one with history, the
+    range must also lie on the correct side of the reference price. This
+    is the check a pushed pool cannot defeat inside a block. Its
+    tolerance is zero (reviewer's value, to confirm): a range that fills
+    below the reference is a loss the loss lock never sees, since the
+    fill is not a swap of ours. The cost is a wait of at most the
+    averaging period, when the pool's price has just moved past its own
+    average and the order sits between the two.
+- **A buy-side open counts against the buy limits** (reviewer's addition,
+  2026-11-26, to confirm): the new-token limit and the weak-reference buy
+  limit (D6), for the amount offered, as a buy by swap does. Without it a
+  buy range placed just under the price would be a buy that no limit
+  counted.
+- **Residual on a weak-reference token.** Only the pool's price is
+  available. A key holder who pushes the pool first, in a transaction of
+  their own, can open a range at a false price and fill it. On the sale
+  side this is the exposure already recorded for these tokens (D9, and
+  the weak-reference row of the value-at-risk table); on the buy side the
+  limits above bound it.
 
 ### D25. Documentation
 
@@ -524,7 +605,21 @@ which a genuine trade is refused are in portfolio-tools'
   illiquid positions before the multisig is ready. Later it is the owner's
   path for "degen" activity from a plain wallet, buying included.
 - Nothing on chain bounds such a wallet, so the signer's policy is the
-  only line. For the wallet's key the signer signs only:
+  only line. **The policy is the guard's checks, mirrored off chain, for
+  this one wallet** (confirmed with the owner, 2026-11-26): listed
+  routers and exact approvals as in D8, a price check against the listed
+  pool's own quote in place of the floor (D1), a per-window budget for
+  unlisted tokens in place of the degen allowance, a destination list in
+  place of the registry's exits. It is weaker than the guard in one way
+  that cannot be mended off chain: the signer sees the transaction and
+  not its result, so it relies on the router to enforce the minimum it
+  read.
+- **None of it applies to the Safe.** For the Safe's app key the signer
+  checks only the target (the Roles modifier or a Delay), refuses
+  `withdrawAllowance` and never sends twice (D22). What a Safe
+  transaction may do is decided on chain. The signer cannot strand the
+  Safe either: the home key does everything the app key does.
+- For the wallet's key the signer signs only:
   - an approval for the exact amount of one swap, to a listed router;
   - a swap through a listed router that it can read, with the wallet as the
     recipient. Where the token bought or sold is on the signer's list with
@@ -532,7 +627,8 @@ which a genuine trade is refused are in portfolio-tools'
     from that pool, less a tolerance (set per token). Where it is not, a
     buy counts against a per-window budget for unlisted tokens, valued by
     what is spent, and a sale passes on the app's minimum (the budget and
-    this split are the reviewer's proposal, to confirm);
+    this split are the reviewer's proposal, accepted by the owner
+    2026-11-26 on the condition below);
   - a transfer to an address on the wallet's destination list (agreed by
     the owner, 2026-11-26).
 - The lists, the tolerance and the budget live in the signer's own
@@ -546,15 +642,56 @@ which a genuine trade is refused are in portfolio-tools'
   The budget for unlisted tokens is what bounds it then, as the degen
   allowance does on the Safe. Listing a token with its pool gives its
   trades the price check and takes them out of the budget.
+- **No rule can strand the wallet's funds** (the owner's condition,
+  2026-11-26; the rules are the reviewer's):
+  - **The way out depends on no trading rule.** A transfer of any token,
+    or of the native coin, of any amount, to an address on the
+    destination list is always signed. It reads no price, no token list,
+    no router list and no budget, and the signer needs no chain read of
+    its own to sign it. The same holds for setting an approval back to
+    zero, and for cancelling a stuck transaction (a transfer of nothing
+    to the wallet itself, at the same nonce, with a higher fee).
+  - **A check that cannot run refuses that trade and nothing else.** If
+    the signer cannot read its quote or a router's calldata, the swap is
+    refused with the reason. The owner then sweeps the token out and
+    sells it elsewhere, or takes the token off the signer's list, after
+    which it sells as an unlisted token on the app's minimum.
+  - **The rules live in the service, not in the key.** The owner's own
+    cloud identity in the signer's project can ask KMS to sign any
+    transaction with the wallet's key, without the signer service: a
+    break-glass script kept in this repository and rehearsed in phase 2,
+    on the test key, and once on the live wallet with a small amount
+    before it is funded. So no fault in the signer's rules, its
+    configuration or its deployment, and none in the app, can hold the
+    funds. It gives a thief nothing new: that identity can already change
+    the signer's lists.
+  - **No destination, no deposit.** The app shows the wallet's deposit
+    address only once the signer reports at least one destination, and
+    the first manual test of phase 2 is a small round trip in and out.
+  - **Gas.** The wallet pays its own gas and anyone can send it some. The
+    app warns when it runs low, and a sweep of the native coin leaves its
+    own fee.
 - The key is a separate KMS key in the signer's own cloud project, so that
   project and the live signer exist from this phase, not from go-live.
+- **What can still lose the wallet is the key itself.** It is made inside
+  the HSM and cannot be exported, so there is no copy of it. Cloud KMS
+  does not destroy a key version at once: destruction is scheduled, 30
+  days by default, and can be undone in that time (Google's documentation,
+  read 2026-11-26). The signer's deployer gets no right to destroy or
+  disable the key, and the project carries a lien against deletion. What
+  remains is losing the cloud account itself. The owner bounds it as the
+  rest: the wallet holds only what is being traded, and proceeds are
+  swept out. Importing a key made offline, with a steel backup, would
+  remove this residual and put a copy of the key outside the HSM; it is
+  not taken unless the owner asks (to confirm).
 - Residual, per window: the unlisted-token budget; unlisted holdings sold
   for too little; on listed tokens, trades up to the tolerance from the
   signer's quote. Where a listed pool keeps no price history (Uniswap v4,
   Uniswap v2) that quote is the pool's live price, so someone holding the
   token on the pool's scale could push it first. Everything in the wallet,
-  if the signer's own project is compromised. The owner bounds all of it
-  by what the wallet is funded with.
+  if the signer's own project is compromised, or if the owner is coerced,
+  who can change the lists or sign with the key directly. The owner bounds
+  all of it by what the wallet is funded with.
 - To decide at build: the signer reads each listed router's calldata by
   strict templates (reviewer's recommendation, no custom contract), or
   swaps go through a small outcome-checking helper contract.
@@ -590,6 +727,11 @@ Gap between pool and feed:
 - Worst gap of the pool under its own average: on Base 3.1% over 12 seconds
   and 3.9% over 60; on Ethereum 7.3% against the previous block and 4.5%
   over 60 seconds.
+- Worst rise of the pool above its own average, at the chosen periods
+  (added 2026-11-26, for the buy band): on Base 2.9% over 20 seconds; on
+  Ethereum 8.5% over 60 seconds, in one block, on the bounce. A buy band
+  of 5% would have refused a buy in that one Ethereum block (12 seconds)
+  and in none on Base; a buy band of 10% in none on either chain.
 - A gap of over 0.5% against the feed closed in about 4 seconds on Base in
   calm conditions (a median of 34 seconds in the crash), and in about 36
   seconds on Ethereum in calm conditions.
@@ -631,6 +773,11 @@ Gap between pool and feed:
 - A pause that does not reach Hyperliquid.
 - A paused Safe cannot sell for the delay.
 - A thin token's reference is cheap to push.
+- Backups kept beside their keys: one key left can hold the line and
+  cannot recover the funds (D20).
+- The trading wallet's key has no copy outside the HSM (D26).
+- Real money held in a weak-reference pool at a refresh raises the loss
+  lock's room by the lock's percentage of it (D5).
 
 ## To verify on a fork or testnet
 
@@ -645,3 +792,8 @@ Gap between pool and feed:
   Robinhood Chain.
 - The measurement in quant-research that confirms the bands and averaging
   periods, Robinhood Chain included.
+- The trading wallet's break-glass: a transaction signed with the KMS key
+  from the owner's own cloud identity, without the signer service, on the
+  test key first.
+- The gas a refresh costs when the book holds many weak-reference tokens,
+  each needing a simulated swap.

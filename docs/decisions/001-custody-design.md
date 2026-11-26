@@ -183,13 +183,14 @@ session notes):
     a buy pays: selling above the reference or buying below it is never
     refused. The sale band is 10% for a deep reference pool and 30% for a
     thin one; the buy band is half the sale band (reviewer's starting
-    value, to confirm). The registry picks the tier from the depth it
+    value; the reasons are in ADR-002 D3 and the owner has not decided).
+    The registry picks the tier from the depth it
     measures at whitelisting, and the threshold between tiers is a
     registry parameter. Tightening a band takes one key, at once; widening
     takes two keys through the Delay. The averaging period is 20 seconds
     on Base and 60 on Ethereum for deep pools, 10 and 30 for thin ones;
-    Robinhood Chain uses Base's values until it is measured (reviewer's
-    starting value, to confirm). Periods are in seconds, since a v3-style
+    Robinhood Chain uses Base's values until it is measured (accepted by
+    the owner, 2026-11-26). Periods are in seconds, since a v3-style
     pool's history ticks once per second and Robinhood Chain's blocks are
     about 0.1 seconds. These are starting defaults, to be confirmed by a
     measurement in the quant-research repository (owner, 2026-11-25).
@@ -227,8 +228,8 @@ session notes):
     below the feed, a buy if it is more than 3% above, and the band is
     measured against the feed instead of the short average. The feed is
     trusted only while it is fresh and agrees with the reference pool's
-    own short average within the agreement margin (3%, reviewer's starting
-    value, to confirm); that one test is two-sided, because a feed reading
+    own short average within the agreement margin (3%, accepted by the
+    owner, 2026-11-26); that one test is two-sided, because a feed reading
     far too low would otherwise loosen the sale check. Otherwise the swap
     falls back at once to the short-average rule, so a stale or paused
     feed never blocks a trade. Trusted networks are a per-chain registry
@@ -262,8 +263,8 @@ session notes):
     can be added for one transaction. Known factories are set at creation;
     adding one takes one key plus the whitelisting delay, and the entry
     can be queued with the token's whitelisting right behind it. A token
-    can have up to three references (reviewer's starting value, to
-    confirm). **Re-pointing adds a reference**: one path for every case,
+    can have up to three references (accepted by the owner, 2026-11-26).
+    **Re-pointing adds a reference**: one path for every case,
     the home key alone, after a delay that is a per-chain parameter, one
     hour by default, with the same checks made on chain when it activates,
     and no continuity check against the older reference's price. Removing
@@ -348,13 +349,18 @@ session notes):
     itself with the recipient pinned, so Roles never needs conditions on
     them; on v4 the guard also does the close, since a direct role call
     cannot scope those bytes. The earlier rule that the range sit within a
-    few tick spacings of the price is dropped where the reference has
-    history (amended 2026-11-25, ADR-002 D24): the side check against both
-    prices is what protects, and a resting order far from the price is a
-    valid order. On a weak-reference token only the pool's price is
-    available, so the distance rule stays there for now; whether it
-    protects anything there is open with the owner (a pushed pool defeats
-    the side check at any distance). The direct-sender rule
+    few tick spacings of the price is gone for every token (amended
+    2026-11-25 and 2026-11-26, ADR-002 D24): there is no distance rule on
+    the favourable side, since a resting order far from the price is a
+    valid order. What stays is the check on the unfavourable side, that a
+    range is not created across the price: against the pool's price by
+    construction, and against the reference, with no tolerance, where it
+    has history. On a weak-reference token only the pool's price is
+    available, so a key holder who pushes the pool first can open a range
+    at a false price; that is the exposure already recorded for these
+    tokens. A buy-side open counts against the new-token and
+    weak-reference buy limits as a buy by swap does, for the amount
+    offered (reviewer's addition, 2026-11-26, to confirm). The direct-sender rule
     applies as for a swap. A hooked v4 pool is whitelisted for range
     orders only by two keys after a look at the hook, since a hook can
     touch position liquidity; for swaps the outcome check makes the hook
@@ -516,7 +522,7 @@ session notes):
     letting any role member lower it: a visible zero tells a wrench
     attacker that nothing moves without the vault key and the delay, which
     is legible and safe; the hazard to avoid is an allowance that is not
-    zero but cannot be paid. The pause follows the same logic from the other side (owner, 2026-11-13, replacing the 2026-11-10 exemption of the payout): setting it also sets the allowances, the degen one, the Hyperliquid deposit one and the Kraken one (the last added 2026-11-25, reviewer's starting value, to confirm), to zero, so a paused Safe shows the legible zero and there is never an allowance that is not zero but cannot be paid; raising them again rides the same two-key Delay entry that clears the pause. The pause never stops the guard's range close (the tracker session's review, 2026-11-11):
+    zero but cannot be paid. The pause follows the same logic from the other side (owner, 2026-11-13, replacing the 2026-11-10 exemption of the payout): setting it also sets the allowances, the degen one, the Hyperliquid deposit one and the Kraken one (the last added 2026-11-25, accepted by the owner 2026-11-26), to zero, so a paused Safe shows the legible zero and there is never an allowance that is not zero but cannot be paid; raising them again rides the same two-key Delay entry that clears the pause. The pause never stops the guard's range close (the tracker session's review, 2026-11-11):
     on v4 the guard does the close, and a filled range that cannot be
     collected un-fills if the price comes back, which would turn a pause
     into a reversed sale; a close has no price exposure and delivers only
@@ -575,24 +581,30 @@ session notes):
     idea, 2026-11-25, ADR-002 D5). The registry sums each swap's shortfall
     against the reference (value given minus value received, both at
     reference prices, when positive) over a rolling 3-day window (window
-    length: reviewer's starting value, to confirm). Buys above the
+    length accepted by the owner, 2026-11-26). Buys above the
     reference count as well as sales below it; fees and price impact
     count; there is no credit for good trades. When the total passes the
     owner's percentage of the chain's measured book, only moves toward
     safety are allowed until the window rolls: anything into a stablecoin,
     a token into ETH; stablecoin-to-stablecoin swaps and buy-side range
-    opens shut too (reviewer's starting value, to confirm). Sales stay
+    opens shut too (accepted by the owner, 2026-11-26). Sales stay
     possible within the band, and a trip emits an event. The percentage is
     per chain, with a small dollar minimum so a tiny book does not lock on
     dust. The **measured book** is a stored total: it goes down by itself
     on every outflow through the guard (a bridge out, a Hyperliquid or
     Kraken deposit, an allowance withdrawal) and goes up only on a
     refresh, which recounts the Safe's stablecoins, ETH and whitelisted
-    tokens at their reference or feed prices. Anyone can refresh, and a
-    swap refreshes it first when it is more than a day old. It leaves out
-    never-whitelisted tokens, tokens in their new-token period,
-    weak-reference tokens (reviewer's starting value, to confirm) and
-    everything off the chain, so it errs low. Buys of the reserve set
+    tokens: at the reference or feed price for a token with a full
+    reference, and for a weak-reference token at what its reference pool
+    would pay for the whole balance now (owner, 2026-11-26: these tokens
+    count, since on Robinhood Chain they can be most of the book). A
+    refresh is made by a trader-role key sent directly, under the
+    direct-sender rule, or by a swap, which refreshes first when the
+    figure is more than a day old; a stranger cannot refresh, because a
+    live quote can be moved inside one transaction (reviewer's addition,
+    2026-11-26, to confirm). It leaves out never-whitelisted tokens,
+    tokens in their new-token period and everything off the chain, so it
+    errs low. Buys of the reserve set
     carry no fixed limit, and a sale into it is never capped: de-risking
     is not an exit, and honest trading has no buy limit until it is losing
     money.
@@ -848,13 +860,11 @@ session notes):
     attacker leaves with the Ledger and the cloud account, both
     trader-role members are theirs, and without this the owner had no
     immediate off switch.
-  - **Seed backups** (amended 2026-11-25, ADR-002 D20). The veto only
-    holds the line: evicting an attacker who took devices needs the owner
-    to rebuild the keys. Each key has a seed backup kept away from home
-    and away from its own key. A backup that shares a place with another
-    key makes that place worth two keys, so the runbook chooses the
-    places with that in mind; a separate deposit box, or a split backup,
-    avoids it (this caveat is the reviewer's addition, to confirm).
+  - **Seed backups are outside this design** (owner, 2026-11-26, ADR-002
+    D20, withdrawing the reviewer's off-site requirement). Where the keys
+    and their backups are kept is the owner's key management. The design
+    relies only on this: any two keys recover after the delay, and one
+    key alone can pause and veto but cannot move funds or evict anyone.
   The third key is for emergencies only (the veto, the pause, the
   break-glass, replacing a lost key), which fits keeping it in another
   city (owner, 2026-11-25). Rehearse the skip and the expiration on a
@@ -1155,7 +1165,12 @@ session notes):
   token's listed pool, less a tolerance; a buy of any other token counts
   against a per-window budget. It is not sell-only (owner, 2026-11-26).
   The lists and the budget are the signer's own configuration, deployed
-  by the owner. Its EVM-side checks of the first draft (an allowlist, caps, a
+  by the owner. These checks are the guard's, mirrored off chain for this
+  one wallet; none of them applies to the Safe. No rule can strand the
+  wallet's funds: a transfer of any token to a listed destination is
+  always signed, whatever the state of the lists, the quote and the
+  budget, and the owner's own cloud identity can sign with the key
+  directly, without the service (ADR-002 D26). Its EVM-side checks of the first draft (an allowlist, caps, a
   price check) duplicated Roles, the registry's limits and the guard's
   checks and are dropped: on EVM the chain is the policy. What it keeps,
   because nothing else can do it: **never send twice**, one nonce per
@@ -1312,7 +1327,10 @@ session notes):
      stablecoin-to-stablecoin swap and a buy-side range open while a sale
      still passes, and clears as the window rolls; the measured book goes
      down on a bridge out, a deposit and a withdrawal, goes up only on a
-     refresh, and a swap refreshes it when it is over a day old; a buy
+     refresh, and a swap refreshes it when it is over a day old; a
+     refresh from anyone but a trader-role key sent directly reverts; a
+     weak-reference token counts at its pool's quote for the whole
+     balance; a buy-side range open counts against the buy limits; a buy
      past the new-token limit reverts in the token's first days and
      passes after; lowering a limit or tightening a band by one key
      passes, raising or widening by one key reverts;

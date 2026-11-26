@@ -75,7 +75,7 @@ veto (story 22) and the pause (story 23). The owner keeps all three keys at home
    whitelisted notional of the first design is gone (ADR-002 D5), so
    turning the book over in a fast market is not capped. Buys are checked
    against a one-sided buy band, half the sale band (reviewer's starting
-   value, to confirm). Residual: the loss lock (story 25); the limits of
+   value; the reasons are in ADR-002 D3 and I have not decided). Residual: the loss lock (story 25); the limits of
    story 5.
 7. **When I want to buy a new token, or move money out to any address for
    a degen play, I can do so at once with the home key, up to the
@@ -126,7 +126,10 @@ veto (story 22) and the pause (story 23). The owner keeps all three keys at home
     window rolls. The percentage is per chain; lowering it is one key,
     raising it two keys plus the delay. The measured book goes down on
     every outflow through the guard and up on a refresh, which a swap
-    does by itself when the figure is over a day old. Residual: honest
+    does by itself when the figure is over a day old, and which a
+    trader-role key can also send directly. It counts weak-reference
+    tokens, at their pool's live quote for the whole balance (owner,
+    2026-11-26). Residual: honest
     fees, price impact and lag count too, so heavy trading in a fast
     market can trip it and shut buying for up to the window; a thief gets
     one lap per window before it trips.
@@ -189,9 +192,10 @@ veto (story 22) and the pause (story 23). The owner keeps all three keys at home
     skip drops everything up to and including the entry I choose; there
     is no editing in place. Both Delays carry an expiration, so an entry
     that fails at execution cannot block the queue for good. Residual:
-    the veto only holds the line; evicting an attacker who took devices
-    needs me to rebuild the keys from their seed backups, which are kept
-    away from home and away from their own key (ADR-002 D20).
+    the veto only holds the line. Evicting an attacker who took one key
+    takes my two other keys and the delay; if two keys are taken, the one
+    I have left can pause and veto but cannot recover the funds (ADR-002
+    D20; where keys and backups are kept is outside this design).
 23. **I can pause from the vault key or the third key.** Each may set the
     pause, per chain, through the pause role (ADR-002 D18), so I have an
     off switch even if an attacker leaves with the Ledger and the cloud
@@ -207,7 +211,8 @@ is the bound story 10 points to, and it is kept current with the design.
 |---|---|---|
 | Push the reference pool around a sale, or one oversized trade | Either | Up to the band on each non-stable holding, once: 3% where a trusted feed agrees, 10% deep, 30% thin. Needs own capital on the pool's scale |
 | Buy fairly, then sell with a push | Either | One lap per window, until the loss lock shuts buying |
-| Weak-reference tokens (v4-only, or a shallow pool) | Either | Buys: the weak-reference buy limit per window. Sales: up to the whole position, to a thief already holding that token on the pool's scale |
+| Raise the measured book at a refresh, through a weak-reference token's live quote | Either, with real money held in that pool | No funds by itself: the loss lock's room grows by the lock's percentage of the money held there, until the next refresh |
+| Weak-reference tokens (v4-only, or a shallow pool) | Either | Buys, by swap or by a buy-side range: the weak-reference buy limit per window. Sales, by swap or by a range opened at a pushed price: up to the whole position, to a thief already holding that token on the pool's scale |
 | Degen allowance | Either; withdrawal is home only | One allowance per window |
 | Never-whitelisted holdings | Either | Up to 30% of each where the first-buy pool has history; all of it where it has none |
 | Bridge fees | Either | The per-window fee budget |
@@ -219,7 +224,7 @@ is the bound story 10 points to, and it is kept current with the design.
 | Blocking | Either (vault or third for the pause) | No funds: pause, zeroed allowances, tightened bands. Undoing takes two keys and the delay |
 | Home and vault both coerced | Two keys | Everything after the delay, unless the third key vetoes |
 | Compromised app at Safe creation | None | A planted module, unless the verifier page is used |
-| The trading wallet held by the signer (story 27) | App access | The unlisted-token budget per window, spent on a worthless coin; unlisted holdings sold for too little; listed tokens traded at about the fair price. Transfers go only to my listed addresses. Everything in the wallet only if the signer's own project is compromised |
+| The trading wallet held by the signer (story 27) | App access | The unlisted-token budget per window, spent on a worthless coin; unlisted holdings sold for too little; listed tokens traded at about the fair price. Transfers go only to my listed addresses. Everything in the wallet if the signer's own project is compromised, or under coercion, since I can change its lists or sign with the key directly |
 
 Reading it: "Either" means the home key or the app key. An app hacker
 gets the "Either" rows and the Hyperliquid row. A wrench attacker gets
@@ -295,8 +300,9 @@ row.
     the whitelisting delay (ADR-002 D8), and a new pool kind a
     small adapter with its fork tests. Range orders work on every
     concentrated-liquidity manager the policy whitelists, v4's included,
-    at any distance from the price where the reference has history
-    (ADR-002 D24). A token whose only pool keeps no history, a Uniswap v4
+    at any distance from the price on the favourable side; a range is
+    only refused when it would be created across the price (ADR-002
+    D24). A token whose only pool keeps no history, a Uniswap v4
     pool, can still be whitelisted with that pool as a weak reference: the
     guard quotes the real swap through it, hook included, and buys fall
     under one per-window weak-reference buy limit, which also covers a
@@ -387,7 +393,15 @@ row.
     trades at no worse than the signer's own quote less a tolerance; a buy
     of any other token counts against a per-window budget. I change the
     lists and the budget in the signer, not in the app (ADR-002 D26).
+    These checks are the guard's, mirrored off chain for this wallet
+    alone; they are not used for the Safe. No rule can strand what the
+    wallet holds: a transfer of any token to a listed destination is
+    always signed, whatever the lists, the quote and the budget say, and
+    if the signer itself fails I can sign with the key directly from my
+    own cloud identity.
     Residual: nothing on chain bounds this wallet, so a compromised app
     can spend the budget on a worthless coin each window and sell unlisted
-    holdings for too little, and a compromised signer project takes all of
-    it; I fund it only with what I am trading.
+    holdings for too little, and a compromised signer project, or
+    coercion, takes all of it; the key has no copy outside the HSM, so
+    losing the cloud account loses the wallet. I fund it only with what I
+    am trading.
