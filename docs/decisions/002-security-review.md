@@ -117,8 +117,8 @@ which a genuine trade is refused are in portfolio-tools'
   ceiling on what a buy pays. Selling above the reference or buying below
   it is never refused.
 - **Sale band:** 10% for a deep reference pool, 30% for a thin one. **Buy
-  band:** half the sale band (reviewer's starting value; the owner asked
-  for the reasons on 2026-11-26 and has not decided). The
+  band:** half the sale band (accepted by the owner, 2026-11-26, on the
+  reasons below). The
   registry picks the tier from the depth it measures at whitelisting; the
   threshold between tiers is a registry parameter.
 - **Why the buy band is narrower** (reviewer):
@@ -570,14 +570,24 @@ which a genuine trade is refused are in portfolio-tools'
     range lies wholly on one side of the pool's price, or the mint takes
     the other token. The guard requires the whole amount offered to be
     taken, so a range the price has entered reverts.
-  - Against the reference, where the token has one with history, the
-    range must also lie on the correct side of the reference price. This
-    is the check a pushed pool cannot defeat inside a block. Its
-    tolerance is zero (reviewer's value, to confirm): a range that fills
-    below the reference is a loss the loss lock never sees, since the
-    fill is not a swap of ours. The cost is a wait of at most the
-    averaging period, when the pool's price has just moved past its own
-    average and the order sits between the two.
+  - Against the reference, where the token has one with history, a range
+    may sit across the reference's short average by at most the token's
+    band: the sale band for a sell range, the buy band for a buy range
+    (the owner's idea, 2026-11-26: a limit placed slightly across the
+    spread is sometimes the right order; the mechanics are the
+    reviewer's, to confirm). It is the room a swap already has, so one
+    number per token covers both. This is the check a pushed pool cannot
+    defeat inside a block.
+  - What such a range gives up against the average counts toward the
+    loss lock when it is opened, measured at the range's worst edge on
+    the whole amount offered, as a swap's shortfall does. Without that a
+    key holder could open and fill ranges just inside the tolerance all
+    day and no rule would count it. The cost: the room is used at the
+    open, even if the order never fills.
+  - In a concentrated-liquidity pool this is the only spread an order can
+    cross: the gap between the pool's live price and its own short
+    average. An order that crosses the pool's live price is a swap, and
+    the swap path already allows it within the band.
 - **A buy-side open counts against the buy limits** (reviewer's addition,
   2026-11-26, to confirm): the new-token limit and the weak-reference buy
   limit (D6), for the amount offered, as a buy by swap does. Without it a
@@ -673,17 +683,35 @@ which a genuine trade is refused are in portfolio-tools'
     own fee.
 - The key is a separate KMS key in the signer's own cloud project, so that
   project and the live signer exist from this phase, not from go-live.
-- **What can still lose the wallet is the key itself.** It is made inside
-  the HSM and cannot be exported, so there is no copy of it. Cloud KMS
-  does not destroy a key version at once: destruction is scheduled, 30
-  days by default, and can be undone in that time (Google's documentation,
-  read 2026-11-26). The signer's deployer gets no right to destroy or
-  disable the key, and the project carries a lien against deletion. What
-  remains is losing the cloud account itself. The owner bounds it as the
-  rest: the wallet holds only what is being traded, and proceeds are
-  swept out. Importing a key made offline, with a steel backup, would
-  remove this residual and put a copy of the key outside the HSM; it is
-  not taken unless the owner asks (to confirm).
+- **The wallet has a seed the owner holds** (the owner's idea,
+  2026-11-26: a seed to write down, as most wallets give; the mechanics
+  are the reviewer's, to confirm).
+  - A key made inside the HSM can never be exported, by anyone, so
+    "create it in the HSM and export it later" does not exist. An export
+    button in the app would also make the login worth the whole wallet,
+    whatever the signer's rules say.
+  - So the seed is shown once, at creation. The wallet-creation screen
+    makes a standard seed phrase in the owner's browser and shows it to be
+    written down. The browser derives the key, wraps it to the public key
+    of a Cloud KMS import job, and sends only the wrapped key, which the
+    signer's project imports into an HSM key. The app's server and the
+    signer never hold the key in the clear, and nothing can show the seed
+    again.
+  - The seed restores the wallet in any ordinary wallet. Losing the cloud
+    account or the signer no longer loses the funds, and the seed is the
+    last way out if every rule and the break-glass fail.
+  - What it costs: the seed exists in the browser for the minutes of
+    creation, so a trojan or a tampered page at that moment takes the
+    wallet, as with any software wallet; and the written seed is one more
+    key to keep. The owner bounds both by what the wallet is funded with.
+  - This is for the trading wallet only. The Safe's app key stays made in
+    the HSM with no copy: the Safe's owners replace it if it is lost.
+  - Cloud KMS imports an asymmetric key in PKCS #8 form for any algorithm
+    it supports, at the HSM level too, and secp256k1 is one of them
+    (Google's documentation, read 2026-11-26). It does not destroy a key
+    version at once either: destruction is scheduled, 30 days by default,
+    and can be undone in that time. The signer's deployer gets no right
+    to destroy or disable the key.
 - Residual, per window: the unlisted-token budget; unlisted holdings sold
   for too little; on listed tokens, trades up to the tolerance from the
   signer's quote. Where a listed pool keeps no price history (Uniswap v4,
@@ -775,7 +803,8 @@ Gap between pool and feed:
 - A thin token's reference is cheap to push.
 - Backups kept beside their keys: one key left can hold the line and
   cannot recover the funds (D20).
-- The trading wallet's key has no copy outside the HSM (D26).
+- The trading wallet's seed exists in the browser at creation and on
+  paper afterwards (D26).
 - Real money held in a weak-reference pool at a refresh raises the loss
   lock's room by the lock's percentage of it (D5).
 
@@ -795,5 +824,8 @@ Gap between pool and feed:
 - The trading wallet's break-glass: a transaction signed with the KMS key
   from the owner's own cloud identity, without the signer service, on the
   test key first.
+- The import of a secp256k1 key into an HSM key, wrapped in the browser,
+  on the test key: the address the signer reports must be the one the
+  seed gives in an ordinary wallet.
 - The gas a refresh costs when the book holds many weak-reference tokens,
   each needing a simulated swap.

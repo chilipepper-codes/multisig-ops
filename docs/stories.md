@@ -74,8 +74,8 @@ veto (story 22) and the pause (story 23). The owner keeps all three keys at home
    the home key, with no fixed buy limit.** The whitelisted path; the
    whitelisted notional of the first design is gone (ADR-002 D5), so
    turning the book over in a fast market is not capped. Buys are checked
-   against a one-sided buy band, half the sale band (reviewer's starting
-   value; the reasons are in ADR-002 D3 and I have not decided). Residual: the loss lock (story 25); the limits of
+   against a one-sided buy band, half the sale band (accepted 2026-11-26;
+   the reasons are in ADR-002 D3). Residual: the loss lock (story 25); the limits of
    story 5.
 7. **When I want to buy a new token, or move money out to any address for
    a degen play, I can do so at once with the home key, up to the
@@ -301,8 +301,8 @@ row.
     small adapter with its fork tests. Range orders work on every
     concentrated-liquidity manager the policy whitelists, v4's included,
     at any distance from the price on the favourable side; a range is
-    only refused when it would be created across the price (ADR-002
-    D24). A token whose only pool keeps no history, a Uniswap v4
+    only refused when it would be created across the price by more than
+    the token's band (ADR-002 D24). A token whose only pool keeps no history, a Uniswap v4
     pool, can still be whitelisted with that pool as a weak reference: the
     guard quotes the real swap through it, hook included, and buys fall
     under one per-window weak-reference buy limit, which also covers a
@@ -402,6 +402,7 @@ row.
     Residual: nothing on chain bounds this wallet, so a compromised app
     can spend the budget on a worthless coin each window and sell unlisted
     holdings for too little, and a compromised signer project, or
-    coercion, takes all of it; the key has no copy outside the HSM, so
-    losing the cloud account loses the wallet. I fund it only with what I
-    am trading.
+    coercion, takes all of it. The wallet has a seed, shown to me once
+    when I create it and never again, so I can restore it in any wallet
+    if the cloud account is lost; a trojan in my browser at that moment
+    takes the wallet. I fund it only with what I am trading.

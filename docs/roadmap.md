@@ -106,7 +106,10 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    stuck transaction are signed whatever the trading rules say, and a
    break-glass script lets the owner sign with the key from their own
    cloud identity, without the service; it is rehearsed here, on the test
-   key and once on the live wallet before it is funded. It runs first as the
+   key and once on the live wallet before it is funded. The wallet's key
+   is imported, not made in the HSM: the app makes a seed in the owner's
+   browser, shows it once, and sends the key wrapped to a KMS import job
+   (to confirm). It runs first as the
    **test instance** in dev with a **test key**, then as the live instance
    with the **live key in the signer's own cloud project**, which the
    tracker's deployer cannot touch. The first routers it must read:

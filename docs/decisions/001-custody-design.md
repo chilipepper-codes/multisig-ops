@@ -182,9 +182,8 @@ session notes):
     block. A band is a floor on what a sale returns and a ceiling on what
     a buy pays: selling above the reference or buying below it is never
     refused. The sale band is 10% for a deep reference pool and 30% for a
-    thin one; the buy band is half the sale band (reviewer's starting
-    value; the reasons are in ADR-002 D3 and the owner has not decided).
-    The registry picks the tier from the depth it
+    thin one; the buy band is half the sale band (accepted by the owner,
+    2026-11-26; the reasons are in ADR-002 D3). The registry picks the tier from the depth it
     measures at whitelisting, and the threshold between tiers is a
     registry parameter. Tightening a band takes one key, at once; widening
     takes two keys through the Delay. The averaging period is 20 seconds
@@ -354,8 +353,11 @@ session notes):
     the favourable side, since a resting order far from the price is a
     valid order. What stays is the check on the unfavourable side, that a
     range is not created across the price: against the pool's price by
-    construction, and against the reference, with no tolerance, where it
-    has history. On a weak-reference token only the pool's price is
+    construction, and against the reference's short average, where it
+    has history, by more than the token's band. What a range gives up
+    against the average inside that band counts toward the loss lock at
+    the open (the owner's idea of a small tolerance, 2026-11-26; the
+    mechanics are to confirm). On a weak-reference token only the pool's price is
     available, so a key holder who pushes the pool first can open a range
     at a false price; that is the exposure already recorded for these
     tokens. A buy-side open counts against the new-token and
@@ -1170,7 +1172,10 @@ session notes):
   wallet's funds: a transfer of any token to a listed destination is
   always signed, whatever the state of the lists, the quote and the
   budget, and the owner's own cloud identity can sign with the key
-  directly, without the service (ADR-002 D26). Its EVM-side checks of the first draft (an allowlist, caps, a
+  directly, without the service (ADR-002 D26). This wallet's key is the
+  one key with a seed: it is made in the owner's browser at creation,
+  shown once to be written down, and imported into the HSM, so the wallet
+  outlives the cloud account (owner's idea, 2026-11-26; to confirm). Its EVM-side checks of the first draft (an allowlist, caps, a
   price check) duplicated Roles, the registry's limits and the guard's
   checks and are dropped: on EVM the chain is the policy. What it keeps,
   because nothing else can do it: **never send twice**, one nonce per
