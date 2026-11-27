@@ -216,20 +216,30 @@ which a genuine trade is refused are in portfolio-tools'
   Stablecoin-to-stablecoin swaps and buy-side range opens shut too
   (accepted by the owner, 2026-11-26). Sales stay possible within the
   band. A trip emits an event and raises an alert.
+- **The lock is not a latch.** Nothing has to be signed to lift it, unlike
+  the pause. Each counted loss leaves the total three days after its
+  trade, and buying comes back by itself as the total falls under the
+  percentage. Raising the percentage, by two keys and the delay, is the
+  only other way, and it is no faster.
 - The percentage is per chain and adjustable in the app: lowering takes one
   key, raising takes two keys and the delay. **Proposed default: 10%**
   (reviewer, from the simulation in Measurements, to confirm; first
   proposed at 8%): far above what honest trading counted in the moves
-  replayed, and each point of it is about a point of worst case.
+  replayed, and each point of it is about a point of worst case. A small
+  dollar minimum keeps a tiny book from locking on dust.
 - **A buy that would take the total past the percentage reverts**
   (reviewer's proposal, 2026-11-27, to confirm). The guard knows a buy's
   shortfall once the swap has run, so it can refuse the buy that crosses
   the threshold instead of letting it be the last one in. Without this a
   thief who stays just under the percentage still gets one whole-book buy
-  at the top of the band before the lock shuts. The honest cost is one
-  trade at the edge, which the engine splits or retries smaller. Sales
-  are never refused by the lock, whatever the total. A small dollar minimum keeps a
-  tiny book from locking on dust.
+  at the top of the band before the lock shuts. Put as one rule: a buy
+  passes only if the window's total, with this buy's own shortfall added,
+  stays within the percentage. A refused buy reverts, so it counts
+  nothing and the total does not move: a smaller buy that fits the room
+  left still passes, which is why the engine can split or retry. The
+  lock becomes a budget for buys, not a switch. Sales are never refused
+  by the lock, whatever the total, and a sale can take the total past the
+  percentage; buys then wait for the total to fall back.
 - **Measured book:** a stored total per chain. It goes down by itself on
   every outflow through the guard (a bridge out, a Hyperliquid or Kraken
   deposit, an allowance withdrawal). It goes up only on a refresh, which
