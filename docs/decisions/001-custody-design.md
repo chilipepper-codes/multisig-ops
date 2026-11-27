@@ -357,7 +357,7 @@ session notes):
     has history, by more than the token's band. What a range gives up
     against the average inside that band counts toward the loss lock at
     the open (the owner's idea of a small tolerance, 2026-11-26; the
-    mechanics are to confirm). On a weak-reference token only the pool's price is
+    mechanics accepted 2026-11-27). On a weak-reference token only the pool's price is
     available, so a key holder who pushes the pool first can open a range
     at a false price; that is the exposure already recorded for these
     tokens. A buy-side open counts against the new-token and
@@ -583,8 +583,9 @@ session notes):
     idea, 2026-11-25, ADR-002 D5). The registry sums each swap's shortfall
     against the reference (value given minus value received, both at
     reference prices, when positive) over a rolling 3-day window (the
-    owner's final word on the window and on the percentage, 8% proposed
-    as the default, waits on the simulation in ADR-002's Measurements).
+    owner's final word on the window and on the percentage, 10% proposed
+    as the default with a buy that would cross it refused, follows the
+    simulation in ADR-002's Measurements).
     Buys above the
     reference count as well as sales below it; fees and price impact
     count; there is no credit for good trades. When the total passes the
@@ -1177,7 +1178,7 @@ session notes):
   directly, without the service (ADR-002 D26). This wallet's key is the
   one key with a seed: it is made in the owner's browser at creation,
   shown once to be written down, and imported into the HSM, so the wallet
-  outlives the cloud account (owner's idea, 2026-11-26; to confirm). Its EVM-side checks of the first draft (an allowlist, caps, a
+  outlives the cloud account (owner, 2026-11-26 and 2026-11-27). Its EVM-side checks of the first draft (an allowlist, caps, a
   price check) duplicated Roles, the registry's limits and the guard's
   checks and are dropped: on EVM the chain is the policy. What it keeps,
   because nothing else can do it: **never send twice**, one nonce per

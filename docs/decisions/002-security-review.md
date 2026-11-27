@@ -217,10 +217,18 @@ which a genuine trade is refused are in portfolio-tools'
   (accepted by the owner, 2026-11-26). Sales stay possible within the
   band. A trip emits an event and raises an alert.
 - The percentage is per chain and adjustable in the app: lowering takes one
-  key, raising takes two keys and the delay. **Proposed default: 8%**
-  (reviewer, from the simulation in Measurements, to confirm): under the
-  deep sale band, so one skim sale of the whole book trips it, and far
-  above what honest trading counted in the moves replayed. A small dollar minimum keeps a
+  key, raising takes two keys and the delay. **Proposed default: 10%**
+  (reviewer, from the simulation in Measurements, to confirm; first
+  proposed at 8%): far above what honest trading counted in the moves
+  replayed, and each point of it is about a point of worst case.
+- **A buy that would take the total past the percentage reverts**
+  (reviewer's proposal, 2026-11-27, to confirm). The guard knows a buy's
+  shortfall once the swap has run, so it can refuse the buy that crosses
+  the threshold instead of letting it be the last one in. Without this a
+  thief who stays just under the percentage still gets one whole-book buy
+  at the top of the band before the lock shuts. The honest cost is one
+  trade at the edge, which the engine splits or retries smaller. Sales
+  are never refused by the lock, whatever the total. A small dollar minimum keeps a
   tiny book from locking on dust.
 - **Measured book:** a stored total per chain. It goes down by itself on
   every outflow through the guard (a bridge out, a Hyperliquid or Kraken
@@ -579,7 +587,7 @@ which a genuine trade is refused are in portfolio-tools'
     band: the sale band for a sell range, the buy band for a buy range
     (the owner's idea, 2026-11-26: a limit placed slightly across the
     spread is sometimes the right order; the mechanics are the
-    reviewer's, to confirm). It is the room a swap already has, so one
+    reviewer's, accepted by the owner 2026-11-27). It is the room a swap already has, so one
     number per token covers both. This is the check a pushed pool cannot
     defeat inside a block.
   - What such a range gives up against the average counts toward the
@@ -689,7 +697,7 @@ which a genuine trade is refused are in portfolio-tools'
   project and the live signer exist from this phase, not from go-live.
 - **The wallet has a seed the owner holds** (the owner's idea,
   2026-11-26: a seed to write down, as most wallets give; the mechanics
-  are the reviewer's, to confirm).
+  are the reviewer's, accepted by the owner 2026-11-27).
   - A key made inside the HSM can never be exported, by anyone, so
     "create it in the HSM and export it later" does not exist. An export
     button in the app would also make the login worth the whole wallet,
@@ -826,21 +834,29 @@ and sells would have tripped it.
   +203% pump of 2026-08-23, in 10 slices, counts 2.5%, $1,250. Leaving
   $200k of UNI on Ethereum on 2026-10-29 counts 0.4%, $800.
 - **What an attack counts.** Each leg of a lap can move the whole book and
-  loses a band on it: 5% on a buy and 10% on a sale for a deep token, 15%
-  and 30% for a thin one. The lock trips after the trade that crosses it,
-  and sales stay open. So the first lap on the whole book is the same for
-  any percentage under 10%: a book in deep tokens loses the 10% sale, a
-  book in stablecoins the 5% buy and then the 10% sale. From 10% up, a
-  book in deep tokens gives a second lap. A percentage under the deep sale
-  band therefore costs nothing against the whole-book lap; what it gives
-  away is room for smaller repeated laps, up to the percentage plus the
-  trade that crosses it.
-- **Proposed from this: a default of 8%, on the 3-day window** (to
-  confirm). It sits under the deep sale band, so one skim sale of the
-  whole book trips it, and it leaves honest trading 1.4 times the book in
-  the thinnest pools, 5 times in middling ones and 27 times in deep ones
-  inside three days. A shorter window would shorten an honest lock-out
-  and give a coercer who stays one more round per window.
+  loses up to a band on it: 5% on a buy and 10% on a sale for a deep
+  token, 15% and 30% for a thin one. A thief does not have to trip the
+  lock at once. They can size their legs to stay just under the
+  percentage, then make one more buy, which passes because the lock trips
+  after the trade that crosses it, and one more sale, which is always
+  open. So the worst case is about the percentage plus one last lap. On
+  deep tokens that last lap is 14.5 points of the book: about 19% in all
+  at a lock of 5%, 21% at 8%, 23% at 10%. There is no cliff at any value;
+  each point of percentage is about a point of worst case.
+  (Corrected 2026-11-27. This note first said that any percentage under
+  10% gave the same first lap; that overlooked a thief staying under the
+  threshold on purpose.)
+- **A buy that would cross the threshold can be refused instead** (D5,
+  to confirm). The last lap then loses its buy leg, and the worst case on
+  deep tokens is the percentage plus the 10% sale: about 15% in all at 5%,
+  17% at 8%, 19% at 10%.
+- **Proposed from this: a default of 10% on the 3-day window, with the
+  crossing buy refused** (to confirm; the first proposal was 8%). With
+  the refusal, 10% has a lower worst case than 8% had without it. It
+  leaves honest trading 1.8 times the book in the thinnest pools, 6.3
+  times in middling ones and 33 times in deep ones inside three days. A
+  shorter window would shorten an honest lock-out and give a coercer who
+  stays one more round per window.
 - **Limits of this.** The moments are sampled evenly through each move,
   not chosen as a trader reacting to a jump would choose them. Sliced
   costs assume the pool refills between slices. Depth is the pool's
