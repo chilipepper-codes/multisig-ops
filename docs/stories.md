@@ -123,9 +123,12 @@ veto (story 22) and the pause (story 23). The owner keeps all three keys at home
     the registry sums each swap's shortfall against the reference over a
     rolling 3-day window; past my percentage of the chain's measured
     book, only moves toward stablecoins or ETH are allowed until the
-    window rolls. The percentage is per chain, 10% proposed as the default,
-    with a buy that would cross it refused (ADR-002, Measurements; to
-    confirm); lowering it is one key,
+    window rolls. The percentage is per chain, 10% by default, and a buy
+    that would take the total past it is refused, so a smaller buy that
+    fits the room left still passes (decided 2026-11-27; ADR-002,
+    Measurements). Nothing is signed to lift the lock: it lifts by itself
+    as counted losses pass three days of age. Lowering the percentage is
+    one key,
     raising it two keys plus the delay. The measured book goes down on
     every outflow through the guard and up on a refresh, which a swap
     does by itself when the figure is over a day old, and which a

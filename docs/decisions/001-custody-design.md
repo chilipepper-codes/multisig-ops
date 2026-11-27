@@ -362,7 +362,7 @@ session notes):
     at a false price; that is the exposure already recorded for these
     tokens. A buy-side open counts against the new-token and
     weak-reference buy limits as a buy by swap does, for the amount
-    offered (reviewer's addition, 2026-11-26, to confirm). The direct-sender rule
+    offered (accepted by the owner, 2026-11-27). The direct-sender rule
     applies as for a swap. A hooked v4 pool is whitelisted for range
     orders only by two keys after a look at the hook, since a hook can
     touch position liquidity; for swaps the outcome check makes the hook
@@ -582,10 +582,11 @@ session notes):
     **The loss lock replaces the whitelisted-path notional** (owner's
     idea, 2026-11-25, ADR-002 D5). The registry sums each swap's shortfall
     against the reference (value given minus value received, both at
-    reference prices, when positive) over a rolling 3-day window (the
-    owner's final word on the window and on the percentage, 10% proposed
-    as the default with a buy that would cross it refused, follows the
-    simulation in ADR-002's Measurements).
+    reference prices, when positive) over a rolling 3-day window. The
+    percentage is 10% by default, and a buy that would take the total
+    past it reverts, so the lock works as a budget for buys; it lifts by
+    itself as counted losses pass three days of age (owner, 2026-11-27,
+    after the simulation in ADR-002's Measurements).
     Buys above the
     reference count as well as sales below it; fees and price impact
     count; there is no credit for good trades. When the total passes the
@@ -606,8 +607,8 @@ session notes):
     refresh is made by a trader-role key sent directly, under the
     direct-sender rule, or by a swap, which refreshes first when the
     figure is more than a day old; a stranger cannot refresh, because a
-    live quote can be moved inside one transaction (reviewer's addition,
-    2026-11-26, to confirm). It leaves out never-whitelisted tokens,
+    live quote can be moved inside one transaction (accepted by the
+    owner, 2026-11-27). It leaves out never-whitelisted tokens,
     tokens in their new-token period and everything off the chain, so it
     errs low. Buys of the reserve set
     carry no fixed limit, and a sale into it is never capped: de-risking

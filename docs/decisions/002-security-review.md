@@ -5,10 +5,9 @@ ran from 2026-11-14 to 2026-11-25 against ADR-001 and
 portfolio-tools ADR-014 as they stood in multisig-ops PR 2 and
 portfolio-tools PR 100. Nothing is built. ADR-001 is edited in place to
 read as the current design; this record holds the reasons. On 2026-11-26
-the owner read the details the reviewer had chosen without an explicit
-answer, and accepted or changed them; each says where it stands. Where a
-detail is still marked *to confirm*, the reviewer chose it and the owner
-has not answered yet.
+and 2026-11-27 the owner read the details the reviewer had chosen without
+an explicit answer, and accepted or changed each one; each says where it
+stands. None is left open.
 
 Vocabulary used here and in the amended ADR-001: the **reference pool** is
 what ADR-001 called the backstop pool; the **floor** is what the reference
@@ -205,9 +204,8 @@ which a genuine trade is refused are in portfolio-tools'
 
 - Per chain, the registry sums each swap's shortfall against the reference
   (value given minus value received, both at reference prices, when
-  positive) over a rolling 3-day window (the owner's final word on the
-  window and the percentage waits on the simulation in Measurements,
-  2026-11-26). Buys above the reference count as well as sales below
+  positive) over a rolling 3-day window (accepted by the owner,
+  2026-11-27, after the simulation in Measurements). Buys above the reference count as well as sales below
   it. Fees and price impact count. There is no credit for good trades,
   since credit could be farmed from the average's lag.
 - When the window's total passes the owner's percentage of the chain's
@@ -222,13 +220,13 @@ which a genuine trade is refused are in portfolio-tools'
   percentage. Raising the percentage, by two keys and the delay, is the
   only other way, and it is no faster.
 - The percentage is per chain and adjustable in the app: lowering takes one
-  key, raising takes two keys and the delay. **Proposed default: 10%**
-  (reviewer, from the simulation in Measurements, to confirm; first
+  key, raising takes two keys and the delay. **The default is 10%**
+  (owner, 2026-11-27, after the simulation in Measurements; first
   proposed at 8%): far above what honest trading counted in the moves
   replayed, and each point of it is about a point of worst case. A small
   dollar minimum keeps a tiny book from locking on dust.
 - **A buy that would take the total past the percentage reverts**
-  (reviewer's proposal, 2026-11-27, to confirm). The guard knows a buy's
+  (reviewer's proposal, accepted by the owner 2026-11-27). The guard knows a buy's
   shortfall once the swap has run, so it can refuse the buy that crosses
   the threshold instead of letting it be the last one in. Without this a
   thief who stays just under the percentage still gets one whole-book buy
@@ -259,7 +257,8 @@ which a genuine trade is refused are in portfolio-tools'
   swap of a weak-reference token adds nothing to the window's total by
   itself: its result is checked against the live quote for its own size
   (D9), so there is no shortfall to count.
-- **Who may refresh** (reviewer's addition with that change, to confirm):
+- **Who may refresh** (reviewer's addition with that change, accepted by
+  the owner 2026-11-27):
   a trader-role key, sent directly under the direct-sender rule (D2), or
   a swap. The first design let anyone refresh, which was safe while every
   counted price was an average. A live quote can be moved inside one
@@ -611,7 +610,7 @@ which a genuine trade is refused are in portfolio-tools'
     average. An order that crosses the pool's live price is a swap, and
     the swap path already allows it within the band.
 - **A buy-side open counts against the buy limits** (reviewer's addition,
-  2026-11-26, to confirm): the new-token limit and the weak-reference buy
+  accepted by the owner 2026-11-27): the new-token limit and the weak-reference buy
   limit (D6), for the amount offered, as a buy by swap does. Without it a
   buy range placed just under the price would be a buy that no limit
   counted.
@@ -856,12 +855,12 @@ and sells would have tripped it.
   (Corrected 2026-11-27. This note first said that any percentage under
   10% gave the same first lap; that overlooked a thief staying under the
   threshold on purpose.)
-- **A buy that would cross the threshold can be refused instead** (D5,
-  to confirm). The last lap then loses its buy leg, and the worst case on
+- **A buy that would cross the threshold is refused instead** (D5,
+  accepted 2026-11-27). The last lap then loses its buy leg, and the worst case on
   deep tokens is the percentage plus the 10% sale: about 15% in all at 5%,
   17% at 8%, 19% at 10%.
-- **Proposed from this: a default of 10% on the 3-day window, with the
-  crossing buy refused** (to confirm; the first proposal was 8%). With
+- **Decided from this: a default of 10% on the 3-day window, with the
+  crossing buy refused** (owner, 2026-11-27; the first proposal was 8%). With
   the refusal, 10% has a lower worst case than 8% had without it. It
   leaves honest trading 1.8 times the book in the thinnest pools, 6.3
   times in middling ones and 33 times in deep ones inside three days. A
