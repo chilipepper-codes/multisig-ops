@@ -141,7 +141,8 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    who can change what), the guard's swap (the floor and its fallback,
    the one-sided bands, the direct-sender rule, exact approvals, the
    hard-coded refusals), the approver, the adapter for Uniswap v3-style
-   pools (short average, time-weighted depth, quote and swap), the
+   pools (short average, time-weighted depth, the history test by slot
+   count, quote and swap), the
    whitelisting flow through the whitelisting Delay (a token with its
    reference, a factory, a router), adding a reference after the hour,
    removal that keeps the sale check, the pause with the pause role, and
@@ -234,7 +235,9 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    9's soak, with the balance at trading size.
 
 To verify along the way (ADR-002, "To verify on a fork or testnet"): the
-quote and fallback mechanics per pool kind; the bootstrap construction;
+quote and fallback mechanics per pool kind; a v3-style pool's history
+judged by its slot count, with what a one-slot pool answers and when
+(D10); the bootstrap construction;
 the CoreWriter asset ids; whether a Ledger will sign an arbitrary
 delegation; the Chainlink feed addresses, update rules and sequencer feed
 on Robinhood Chain; and the measurement in the quant-research repository
