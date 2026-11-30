@@ -539,12 +539,29 @@ session notes):
     airdrop for instance, is sold on the caller's minimum alone. A token bought
     under the degen allowance stays on the degen path, re-buys included,
     until it is whitelisted: whitelisting on first buy would hand a thief an
-    uncapped path for a dollar of their own coin. A young v3 pool has an
-    oracle cardinality of one, so `observe` over the window reverts until
-    it is grown and filled; the guard lets a buy in such a pool through on
+    uncapped path for a dollar of their own coin. **Whether a v3-style pool has a history is read from its slot
+    count, not from whether `observe` answers** (owner, 2026-11-30, ADR-002
+    D10). A young v3 pool keeps one slot. With one slot `observe` over the
+    window answers only when nothing was written to the pool's history
+    inside the window, and anyone can write to it, with a swap that moves
+    the price one tick or a dust position in range; so whoever wanted the
+    price check off could switch it off, and a guard that keyed on the
+    answer would let them. A pool has a history when its slot count
+    (`observationCardinality`) is at least the registry's minimum for the
+    chain and the averaging period, and `observe` over the period answers:
+    one slot per second of the period plus one where blocks are a second
+    or shorter (21 for 20 seconds on Base and Robinhood Chain), one per
+    block plus one on Ethereum (6 for 60 seconds). The slot count never
+    goes down, so once a pool passes it stays a pool with a history. Below
+    the minimum the pool has no history wherever this design says so: the
+    guard lets a buy in such a pool through on
     the absolute floor and the degen allowance alone, without the price
-    check, and that is the degen path by construction. The engine grows the pool's cardinality in the
-    same batch as its first buy, so the wide band can apply to the
+    check, and that is the degen path by construction; as the reference
+    of a whitelisted token it is a weak reference (below) until it is
+    grown. The engine grows the pool's slots to the minimum in the
+    same batch as its first buy, and the app shows a reference pool's slot
+    count at whitelisting and offers to grow it (anyone may, for the gas),
+    so the wide band can apply to the
     position's sales once the history exists. Launches on v2 pairs, on v4 (the launchpads'
     hooked pools included) and on other AMMs are reachable like any other
     pool: the route is the engine's, the outcome check is the guard's, and
@@ -1306,7 +1323,12 @@ session notes):
      Safe; a route that returns less than the reference pool would pay is
      undone and the fallback through the reference pool delivers instead,
      for each pool kind; a swap after a move of the pool inside the same
-     block is held to the short average and reverts past the band; a sale
+     block is held to the short average and reverts past the band; a
+     v3-style pool under the minimum slot count is treated as a pool with
+     no history whether or not `observe` answers, a write to a one-slot
+     pool inside the window makes its `observe` revert, and a pool grown
+     to the minimum answers from one averaging period after the write that
+     preceded the growth, whatever is written to it after; a sale
      above the reference and a buy below it pass whatever the gap (the
      bands are one-sided); the deep and thin tiers apply their bands and
      averaging periods; a trade larger than the pool's depth allows

@@ -151,7 +151,8 @@ veto (story 22) and the pause (story 23). The owner keeps all three keys at home
    oracle that clears the absolute floor, and the registry checks on
    chain, when the whitelisting executes, that the pool comes from a
    listed factory, clears the floor on depth averaged over time and has
-   a full averaging period of history (ADR-002 D7, D8). A factory, a
+   a full averaging period of history, judged by its slot count (ADR-002
+   D7, D8, D10). A factory, a
    router or a feed for a token is added the same way, and a new factory
    can be queued with the token right behind it. A token whose only pool
    keeps no history, a Uniswap v4 pool, can be whitelisted with that
@@ -318,7 +319,11 @@ row.
     pool, can still be whitelisted with that pool as a weak reference: the
     guard quotes the real swap through it, hook included, and buys fall
     under one per-window weak-reference buy limit, which also covers a
-    token whose every reference has gone shallow (ADR-002 D9, D6).
+    token whose every reference has gone shallow (ADR-002 D9, D6). A
+    v3-style pool with too few slots of price history counts as a pool
+    with no history, whether or not it answers at that moment; the app
+    shows the slot count when I whitelist and offers to grow it, and the
+    pool is a full reference one averaging period later (ADR-002 D10).
     Residual: my own minimum always applies; a weak-reference token has
     the floor but no band, so its sales are exposed to a thief who already
     holds that token on the pool's scale; a token with no supported pool

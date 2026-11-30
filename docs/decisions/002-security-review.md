@@ -378,6 +378,35 @@ which a genuine trade is refused are in portfolio-tools'
 - This settles the stale Verify line about "a sale routed to another pool
   reverts": the route stays free, and the first-buy pool is only the
   yardstick.
+- **A v3-style pool has a history by its slot count, not by `observe`
+  answering** (owner, 2026-11-30, on the quant-research measurement,
+  [`docs/onchain-bands-measurement.md`](https://github.com/chilipepper-codes/quant-research/blob/main/docs/onchain-bands-measurement.md), sections 5.9 and 12).
+  - *What was measured.* A pool with one slot of history does not always
+    refuse `observe`: it answers when nothing was written to its history
+    inside the period, with its current price. Over the measurement's
+    windows the 20-second average of COIN/USDG 0.05% on Robinhood Chain
+    answered on 11% to 96% of blocks and that of PROS/USDC 0.01% on
+    Ethereum on 89% to 99.7%; both kept one slot throughout, and NVDA/WETH,
+    GIWA/WETH and VCNT/WETH started with one.
+  - *Why it matters.* When such a pool answers, the answer is right: the
+    price stood still for the whole period. The fault is that anyone can
+    stop it answering, with a swap that moves the price one tick or a dust
+    position in range. A guard that took "`observe` answered" as "this
+    pool has a history" would hand the choice between a checked and an
+    unchecked trade to whoever is in the block before it.
+  - *The rule.* The guard reads the slot count (`observationCardinality`)
+    against a registry minimum per chain and averaging period: one slot per
+    second of the period plus one where blocks are a second or shorter (21
+    for 20 seconds), one per block plus one on Ethereum (6 for 60 seconds).
+    Under the minimum the pool has no history: the degen path for a
+    never-whitelisted token, a weak reference (D9) for a whitelisted one.
+    The slot count never falls, so the state cannot be pushed back.
+  - *The app.* It shows a reference pool's slot count at whitelisting and
+    offers to grow it, which anyone may do for the gas; the engine already
+    grows the pool with a first degen buy (ADR-001).
+  - *Cost to the owner.* A token whose only pool is under the minimum
+    trades as a weak-reference or degen token until the pool is grown and
+    one averaging period has passed.
 
 ### D11. Position NFTs and caller rules
 
@@ -954,6 +983,12 @@ and sells would have tripped it.
   arbitrary delegation.
 - The Chainlink feed addresses, update rules and sequencer feed on
   Robinhood Chain.
+- A v3-style pool's history (D10): `observe` on a one-slot pool answers
+  in a quiet pool and reverts after a write inside the period, on Uniswap
+  v3 and on each fork used as a reference (Aerodrome Slipstream, Aero,
+  Ramses, PancakeSwap v3); the growth takes effect at the next write, and
+  the pool answers from one period after the write before it. The rule's
+  mechanics were worked out from Uniswap v3's oracle code, not yet run.
 - The measurement in quant-research that confirms the bands and averaging
   periods, Robinhood Chain included. Run on 2026-11-28 and 29
   ([`docs/onchain-bands-measurement.md`](https://github.com/chilipepper-codes/quant-research/blob/main/docs/onchain-bands-measurement.md), section 12); the final
