@@ -211,6 +211,13 @@ veto (story 22) and the pause (story 23). The owner keeps all three keys at home
 
 What a key holder can take after the changes of 2026-11-25. This table
 is the bound story 10 points to, and it is kept current with the design.
+The bands, the averaging periods and the feed rule behind its first rows
+were measured on 17 three-hour windows across Ethereum, Base and Robinhood
+Chain: quant-research,
+[`docs/onchain-bands-measurement.md`](https://github.com/chilipepper-codes/quant-research/blob/main/docs/onchain-bands-measurement.md), section 12 (what each band
+refuses, what holding a pool off-market costs, pools without a price
+history, and the hour of 2026-10-29 when Ethereum's pools left the feed;
+ADR-002, Measurements and Accepted residuals).
 
 | Path | Key needed | What it yields |
 |---|---|---|

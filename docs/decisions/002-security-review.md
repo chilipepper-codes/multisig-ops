@@ -884,6 +884,21 @@ and sells would have tripped it.
   and the pool's own average rules, so a buy of ETH on Ethereum would
   have paid the pool's price with nothing refusing it. It is a question
   of its own in the quant-research measurement.
+- **Measured since** (quant-research, the pull of 2026-11-28;
+  [`docs/onchain-bands-measurement.md`](https://github.com/chilipepper-codes/quant-research/blob/main/docs/onchain-bands-measurement.md), section 12). From 20:36
+  to 21:24 UTC that day Ethereum's USDC/WETH 0.05% pool stood up to 22%
+  above Ethereum's ETH/USD feed and above Base's WETH/USDC pool, and the
+  WETH/USDT 0.3% pool up to 46% above the feed, while Base's and
+  Robinhood Chain's pools stayed within 1.6% of that feed. The feed was
+  fresh: 11 answers in the hour, at most 828 seconds old. Three sources
+  agree against Ethereum's pools, so the feed had the market's price and
+  the pools did not; why they stayed off for 47 minutes is not
+  established. Over the measurement's windows a pool stood more than 10%
+  from its feed for more than five minutes six times, all on Ethereum
+  (that hour, and the crash of 2025-10-10). In such a spell D4 drops the
+  feed, and a buy within the band of the pool's own average goes through
+  at the pool's price. **The owner accepts D4 as written** (2026-11-30):
+  the fallback stays, and this is an accepted residual below.
 - Base's block time went from 2 seconds to 0.2 on 2026-11-05, and
   Robinhood Chain's averaged 0.1 seconds in August and 0.34 on 2026-11-26.
   Periods are in seconds, so the defaults do not move with it.
@@ -917,6 +932,10 @@ and sells would have tripped it.
 - A pause that does not reach Hyperliquid.
 - A paused Safe cannot sell for the delay.
 - A thin token's reference is cheap to push.
+- When a pool sits far from a fresh feed, the feed is dropped and the
+  pool's own average rules: on 2026-10-29 a buy of ETH on Ethereum could
+  have paid up to 22% above the market for 47 minutes (D4; Measurements,
+  "Measured since"; owner, 2026-11-30).
 - Backups kept beside their keys: one key left can hold the line and
   cannot recover the funds (D20).
 - The trading wallet's seed exists in the browser at creation and on
@@ -936,7 +955,9 @@ and sells would have tripped it.
 - The Chainlink feed addresses, update rules and sequencer feed on
   Robinhood Chain.
 - The measurement in quant-research that confirms the bands and averaging
-  periods, Robinhood Chain included.
+  periods, Robinhood Chain included. Run on 2026-11-28 and 29
+  ([`docs/onchain-bands-measurement.md`](https://github.com/chilipepper-codes/quant-research/blob/main/docs/onchain-bands-measurement.md), section 12); the final
+  values are the owner's to choose from it and are not written here yet.
 - The trading wallet's break-glass: a transaction signed with the KMS key
   from the owner's own cloud identity, without the signer service, on the
   test key first.
