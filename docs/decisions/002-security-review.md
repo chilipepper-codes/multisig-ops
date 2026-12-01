@@ -186,8 +186,8 @@ which a genuine trade is refused are in portfolio-tools'
   so leaving a position as large as five times the pool's own token side
   takes six slices: about a minute at a 10-second period, three minutes at
   30 seconds, with nobody else trading. In the measured windows the thin
-  values refused no sale on the two launches read and 0.11% of the stress
-  seconds of the one v2-style pool.
+  values refused no sale on the two launches read, none on one of the two
+  v2-style pools and 0.11% of the stress seconds on the other.
 - **The measurement's reading of the values** (reviewer, 2026-11-30): it
   gives no reason to move the starting values. The owner has not yet
   confirmed the numbers or named the threshold between the tiers ($1M of
