@@ -145,8 +145,8 @@ which a genuine trade is refused are in portfolio-tools'
 - Tightening a band takes one key, at once; widening takes two keys and the
   delay.
 - **Averaging period:** deep pools 20 seconds on Base and 60 on Ethereum;
-  thin pools 10 and 30. Robinhood Chain uses Base's values until it is
-  measured (accepted by the owner, 2026-11-26). A v3-style pool's
+  thin pools 10 and 30. Robinhood Chain uses Base's values, kept after it
+  was measured (accepted by the owner, 2026-11-26). A v3-style pool's
   history ticks once per second and Robinhood Chain's blocks are about 0.1
   seconds, so periods are in seconds, not blocks.
 - **Why an average at all.** A time-weighted average cannot be moved inside
@@ -163,9 +163,9 @@ which a genuine trade is refused are in portfolio-tools'
 - **Cost to the owner.** A sale waits when the price is more than the band
   under the short average, for at most the averaging period. One trade's
   own price impact is capped at the band, so a larger dump is split.
-- The final values are confirmed by a measurement in the quant-research
-  repository (owner, 2026-11-25); the values above are the starting
-  defaults.
+- The values above were starting defaults until a measurement in the
+  quant-research repository confirmed them (owner, 2026-11-25); it ran on
+  2026-11-28 and 29, and they are final (below).
 - **Two settings, conservative and fast** (owner, 2026-12-01). The deep
   values are the *conservative* setting (sale 10%, buy 5%, the longer
   averaging period) and the thin values the *fast* one (sale 30%, buy 15%,
@@ -174,7 +174,7 @@ which a genuine trade is refused are in portfolio-tools'
   the owner give a token the other. Taking conservative where the default
   is fast is a tightening: one key, and it can ride with the whitelisting.
   Taking fast where the default is conservative is a widening: two keys
-  and the delay, as for any band (reviewer's reading of the rule above).
+  and the delay, as for any band (confirmed by the owner, 2026-12-01).
 - **The band has no memory** (stated 2026-12-01, after it was read
   otherwise). Each trade is judged alone against the average of the last
   seconds, which already holds the trades before it. An order sliced over
@@ -188,11 +188,11 @@ which a genuine trade is refused are in portfolio-tools'
   30 seconds, with nobody else trading. In the measured windows the thin
   values refused no sale on the two launches read, none on one of the two
   v2-style pools and 0.11% of the stress seconds on the other.
-- **The measurement's reading of the values** (reviewer, 2026-11-30): it
-  gives no reason to move the starting values. The owner has not yet
-  confirmed the numbers or named the threshold between the tiers ($1M of
-  depth inside a 10% sale band is the reviewer's suggestion), so they
-  stay starting defaults here.
+- **The values are final** (owner, 2026-12-01, on the measurement): sale
+  10% and buy 5% for conservative, sale 30% and buy 15% for fast. The
+  measurement gave no reason to move them or the averaging periods, and
+  Robinhood Chain, now measured, keeps Base's periods. The threshold
+  between the tiers, which sets the default only, is not named yet.
 
 ### D4. Price feed where a trusted one exists
 
@@ -1028,8 +1028,9 @@ and sells would have tripped it.
   mechanics were worked out from Uniswap v3's oracle code, not yet run.
 - The measurement in quant-research that confirms the bands and averaging
   periods, Robinhood Chain included. Run on 2026-11-28 and 29
-  ([`docs/onchain-bands-measurement.md`](https://github.com/chilipepper-codes/quant-research/blob/main/docs/onchain-bands-measurement.md), section 12); the final
-  values are the owner's to choose from it and are not written here yet.
+  ([`docs/onchain-bands-measurement.md`](https://github.com/chilipepper-codes/quant-research/blob/main/docs/onchain-bands-measurement.md), section 12); the owner
+  confirmed the values on 2026-12-01 (D3). Left: the threshold between
+  the tiers.
 - The trading wallet's break-glass: a transaction signed with the KMS key
   from the owner's own cloud identity, without the signer service, on the
   test key first.

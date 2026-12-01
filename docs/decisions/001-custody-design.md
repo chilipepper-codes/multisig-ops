@@ -192,11 +192,12 @@ session notes):
     takes two keys through the Delay, so moving a token to conservative is
     the first and moving it to fast is the second. The averaging period is 20 seconds
     on Base and 60 on Ethereum for deep pools, 10 and 30 for thin ones;
-    Robinhood Chain uses Base's values until it is measured (accepted by
+    Robinhood Chain uses Base's values, kept after it was measured (accepted by
     the owner, 2026-11-26). Periods are in seconds, since a v3-style
     pool's history ticks once per second and Robinhood Chain's blocks are
-    about 0.1 seconds. These are starting defaults, to be confirmed by a
-    measurement in the quant-research repository (owner, 2026-11-25).
+    about 0.1 seconds. These were starting defaults until the
+    measurement in the quant-research repository; the owner confirmed the
+    bands on 2026-12-01 (ADR-002 D3), and the periods stand.
     What the band costs the owner: a sale waits when the price is more
     than the band under the short average, for at most the averaging
     period, and one trade's own price impact is capped at the band, so a
