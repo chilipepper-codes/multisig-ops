@@ -185,7 +185,8 @@ session notes):
     thin one; the buy band is half the sale band (accepted by the owner,
     2026-11-26; the reasons are in ADR-002 D3). The registry picks the tier from the depth it
     measures at whitelisting, and the threshold between tiers is a
-    registry parameter. The two tiers are two named settings, **conservative**
+    registry parameter, $100,000 of depth inside a 10% sale band by
+    default (owner, 2026-12-01, ADR-002 D3). The two tiers are two named settings, **conservative**
     (the deep values) and **fast** (the thin values), and the tier the
     registry picks is only the default: the owner may give a token the
     other one (owner, 2026-12-01, ADR-002 D3). Tightening a band takes one key, at once; widening

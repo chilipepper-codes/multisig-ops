@@ -191,8 +191,31 @@ which a genuine trade is refused are in portfolio-tools'
 - **The values are final** (owner, 2026-12-01, on the measurement): sale
   10% and buy 5% for conservative, sale 30% and buy 15% for fast. The
   measurement gave no reason to move them or the averaging periods, and
-  Robinhood Chain, now measured, keeps Base's periods. The threshold
-  between the tiers, which sets the default only, is not named yet.
+  Robinhood Chain, now measured, keeps Base's periods.
+- **The threshold between the tiers is $100,000 of depth inside a 10% sale
+  band** (owner, 2026-12-01): the dollars of selling that move the
+  reference pool's price down 10%, averaged over the averaging period as
+  the registry measures depth (D7). At or above it the default is
+  conservative, under it fast. It is not the pool's liquidity: on a pool
+  of even liquidity it is 5.4% of one side, so $100,000 is about $3.7M
+  of liquidity, and a launchpad coin on its launch pool stays fast up to
+  a capitalisation of about $2.4 billion.
+  - *Why $100,000.* In the measurement, pools between $100,000 and $1M
+    were refused no more often at the conservative values than pools
+    between $1M and $10M: refusals follow the chain and the event, not
+    the depth. The tokens it brings under the conservative default are
+    ones held in size (Robinhood Chain's stock tokens, ENA, ONDO, AERO),
+    where a pushed sale then loses 10% at most, not 30%. Lower was not
+    taken: few pools were measured under $100,000, and the two nearest
+    (LDO, VIRTUAL) were among the most refused.
+    ([`docs/onchain-bands-measurement.md`](https://github.com/chilipepper-codes/quant-research/blob/main/docs/onchain-bands-measurement.md), section 12, "The
+    threshold between the two band settings".)
+  - *Replaces* the reviewer's first suggestion of $1M (2026-11-30), which
+    rested on one sample of one pool.
+  - It sets the default only: the owner may give a token the other
+    setting, by the tighten and widen rule above. Changing the threshold
+    itself follows the same rule: lowering it (more pools conservative)
+    takes one key, raising it two keys and the delay (reviewer's reading).
 
 ### D4. Price feed where a trusted one exists
 
@@ -1029,8 +1052,7 @@ and sells would have tripped it.
 - The measurement in quant-research that confirms the bands and averaging
   periods, Robinhood Chain included. Run on 2026-11-28 and 29
   ([`docs/onchain-bands-measurement.md`](https://github.com/chilipepper-codes/quant-research/blob/main/docs/onchain-bands-measurement.md), section 12); the owner
-  confirmed the values on 2026-12-01 (D3). Left: the threshold between
-  the tiers.
+  confirmed the values and named the tier threshold on 2026-12-01 (D3).
 - The trading wallet's break-glass: a transaction signed with the KMS key
   from the owner's own cloud identity, without the signer service, on the
   test key first.
