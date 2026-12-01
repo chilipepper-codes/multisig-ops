@@ -185,8 +185,12 @@ session notes):
     thin one; the buy band is half the sale band (accepted by the owner,
     2026-11-26; the reasons are in ADR-002 D3). The registry picks the tier from the depth it
     measures at whitelisting, and the threshold between tiers is a
-    registry parameter. Tightening a band takes one key, at once; widening
-    takes two keys through the Delay. The averaging period is 20 seconds
+    registry parameter. The two tiers are two named settings, **conservative**
+    (the deep values) and **fast** (the thin values), and the tier the
+    registry picks is only the default: the owner may give a token the
+    other one (owner, 2026-12-01, ADR-002 D3). Tightening a band takes one key, at once; widening
+    takes two keys through the Delay, so moving a token to conservative is
+    the first and moving it to fast is the second. The averaging period is 20 seconds
     on Base and 60 on Ethereum for deep pools, 10 and 30 for thin ones;
     Robinhood Chain uses Base's values until it is measured (accepted by
     the owner, 2026-11-26). Periods are in seconds, since a v3-style
@@ -196,7 +200,10 @@ session notes):
     What the band costs the owner: a sale waits when the price is more
     than the band under the short average, for at most the averaging
     period, and one trade's own price impact is capped at the band, so a
-    larger dump is split. (This replaces the 2026-11-05 rule of a wide 30%
+    larger dump is split. The band has no memory: each trade is judged
+    alone, against an average that already holds the trades before it, so
+    an order sliced over minutes or hours meets the band slice by slice;
+    what adds up over days is the loss lock's total, in dollars. (This replaces the 2026-11-05 rule of a wide 30%
     band on every sale over a window of minutes, with loose buy-side
     defaults.) The rate is composed
     through the pricing path when the reference pool's quote is not the

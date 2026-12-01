@@ -166,6 +166,33 @@ which a genuine trade is refused are in portfolio-tools'
 - The final values are confirmed by a measurement in the quant-research
   repository (owner, 2026-11-25); the values above are the starting
   defaults.
+- **Two settings, conservative and fast** (owner, 2026-12-01). The deep
+  values are the *conservative* setting (sale 10%, buy 5%, the longer
+  averaging period) and the thin values the *fast* one (sale 30%, buy 15%,
+  the shorter period). The registry's pick by depth is the default,
+  conservative for a deep pool and fast for a thin one, and the app lets
+  the owner give a token the other. Taking conservative where the default
+  is fast is a tightening: one key, and it can ride with the whitelisting.
+  Taking fast where the default is conservative is a widening: two keys
+  and the delay, as for any band (reviewer's reading of the rule above).
+- **The band has no memory** (stated 2026-12-01, after it was read
+  otherwise). Each trade is judged alone against the average of the last
+  seconds, which already holds the trades before it. An order sliced over
+  an hour meets the band one slice at a time; nothing accumulates. The
+  three-day total is the loss lock's (D5), in dollars.
+- **What the fast setting costs an exit, measured** (quant-research,
+  [`docs/onchain-bands-measurement.md`](https://github.com/chilipepper-codes/quant-research/blob/main/docs/onchain-bands-measurement.md), section 12). On a launch
+  pool with even liquidity a sale at the 30% band about halves the price,
+  so leaving a position as large as five times the pool's own token side
+  takes six slices: about a minute at a 10-second period, three minutes at
+  30 seconds, with nobody else trading. In the measured windows the thin
+  values refused no sale on the two launches read and 0.11% of the stress
+  seconds of the one v2-style pool.
+- **The measurement's reading of the values** (reviewer, 2026-11-30): it
+  gives no reason to move the starting values. The owner has not yet
+  confirmed the numbers or named the threshold between the tiers ($1M of
+  depth inside a 10% sale band is the reviewer's suggestion), so they
+  stay starting defaults here.
 
 ### D4. Price feed where a trusted one exists
 
@@ -934,6 +961,16 @@ and sells would have tripped it.
 
 ## Considered and not taken
 
+- **A buy band on the pool's price before the trade, with the trade's own
+  impact left to the loss lock** (reviewer's proposal of 2026-12-01, from
+  the owner's question whether ordinary price impact could be told from
+  a pushed pool; not taken, owner, 2026-12-01). The lock already counts a
+  buy's impact and refuses the buy that crosses its percentage, so the
+  worst case in dollars would not have moved. It was not needed: an order
+  is sliced, each slice is judged alone, and the engine splits a slice
+  that is past the band. The same split for sales was never proposed: the
+  lock does not refuse sales, so the band is the only cap on one sale's
+  impact.
 - **An auction or intent order type.** It costs seconds to a minute on
   every trade and needs independent fillers, which cannot be counted on for
   Robinhood Chain's long tail.

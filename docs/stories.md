@@ -146,7 +146,9 @@ veto (story 22) and the pause (story 23). The owner keeps all three keys at home
    the call, the home Ledger signs it through Rabby, the whitelisting Delay
    holds it for three days, the app's worker executes it; the vault key,
    the third key or the home key can skip it (story 22). A whitelisting
-   applies default parameters and the reference
+   applies default parameters, with the band setting I chose or the
+   default for the pool's depth (conservative for a deep pool, fast for a
+   thin one; fast on a deep pool takes two keys, ADR-002 D3), and the reference
    pool the app proposed and I confirmed, the deepest pool with a free
    oracle that clears the absolute floor, and the registry checks on
    chain, when the whitelisting executes, that the pool comes from a
