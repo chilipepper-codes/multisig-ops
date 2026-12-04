@@ -114,10 +114,10 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    with the **live key in the signer's own cloud project**, which the
    tracker's deployer cannot touch. The first routers it must read:
    Uniswap's Universal Router (v4 on Robinhood Chain, v2 on Base) and
-   Aerodrome's router on Base. To decide at build: reading each router's
-   calldata by strict templates (the reviewer's recommendation), or a
-   small outcome-checking helper contract, which would be contract code
-   for the owner to read. Security-critical: all of it.
+   Aerodrome's router on Base. How it is built, and the choice of strict
+   calldata templates over an outcome-checking helper contract, is
+   [ADR-003](decisions/003-signer-build.md) (proposed, 2026-12-04).
+   Security-critical: all of it.
 
 3. **The Safes.** The fork test harness: a Safe, Roles and Delay
    deployment on a fork of each chain, a policy applied, the allowed list
