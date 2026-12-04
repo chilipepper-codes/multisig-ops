@@ -32,6 +32,10 @@ built, and nothing in it changes those rules.
      machine. No CI identity exists in that project (owner).
 - **Three pull requests**, each read by the owner before any merge
   ("Slices" below).
+- **Open with the owner**, each marked where it stands: the language and the
+  templates above; where the wallet is created (section 8); whether the
+  short-average check is built now (section 6); the Permit2 approvals
+  ("To verify at build").
 
 ## Context: the problems
 
@@ -106,13 +110,19 @@ All calls need a Google-signed identity token. Cloud Run refuses anything
 else before the service runs, and the service checks the token's account
 against its own list as well.
 
-- `POST /v1/sign`: an intent in, a signed transaction or a refusal out. A
-  refusal carries the rule's name and a sentence for the owner.
+- `POST /v1/sign`: one intent, or a bundle of intents at consecutive nonces
+  (an approval with the swap it serves, section 6), in; signed transactions
+  or a refusal out. A refusal carries the rule's name and a sentence for the
+  owner. A bundle is signed whole or not at all.
 - `GET /v1/accounts/{account}`: the wallet's address, its destinations, its
   routers and listed tokens, and what is left of its budget. The app shows
   the deposit address only once a destination exists (D26).
-- `POST /v1/accounts/{account}/import-job` and `POST
-  /v1/accounts/{account}/import`: the wallet's creation, below.
+- The wallet's creation has no endpoint under the recommended option of
+  section 8.
+
+The signer signs transactions only. It never signs typed data or a message,
+so a router command that carries a signed permit cannot be served and its
+template refuses it.
 
 ### 4. Signing with KMS
 
@@ -123,10 +133,13 @@ Facts read from Google's documentation on 2026-12-04:
 - KMS accepts a Keccak digest: "provide a Keccak hash value and use the SHA
   digest algorithm with the same length". So keccak256 of the unsigned
   transaction goes in `digest.sha256`.
-- The signature comes back DER-encoded and already in low-S form.
+- The signature comes back DER-encoded and, by the documentation, already
+  in low-S form. The signer does not rely on that: it normalises a high S
+  itself, since a high-S signature cannot be broadcast.
 - KMS returns no recovery id. The signer tries both values, recovers the
   address, and keeps the one that gives the wallet's own address (the
-  documentation is silent on this; it follows from ECDSA).
+  documentation is silent on this; it follows from ECDSA). If neither does,
+  it refuses and signs nothing.
 - The request and the response carry CRC32C checksums, which the signer sets
   and verifies.
 
@@ -135,24 +148,42 @@ from the key's public key and kept in the configuration check at startup.
 
 ### 5. Never send twice: the ledger
 
+**These rules bind trades, not the way out.** D26 puts "no rule can strand
+the wallet's funds" above everything else, so the order is: a way out
+(section 6) is recognised first and signed without consulting the ledger,
+the chain or Firestore. Signing a way out twice only moves more of the
+wallet to the owner's own listed address. The rules below apply to
+approvals and swaps.
+
 One Firestore document per (account, chain, nonce), created with the
 precondition "must not exist", which Firestore applies atomically. It holds
 the attempt id, a hash of the intent, the fees, and the signed transaction.
+A bundle's documents are created in one commit, all or none.
 
 - **The same intent again** returns the stored signed transaction. KMS is not
   asked twice.
 - **A replacement** is signed only at the same nonce, for the same attempt,
-  with the same target, calldata and value, and higher fees.
-- **A different attempt at a nonce already claimed** is refused, except a
-  cancel (below).
-- **An attempt already signed at one nonce is not signed at another** while
-  the first nonce is unconsumed on chain. The signer reads the account's
-  nonce from the chain to tell; if it cannot read it, it refuses.
-- **The budget** is one document per account and window, changed in a
-  Firestore transaction (serializable, by Firestore's own guarantee). It is
-  debited when a buy is signed, whether or not the transaction later lands.
+  with the same target, calldata and value, and higher fees. In a bundle each
+  transaction is replaced on its own; replacing the swap does not need the
+  approval again.
+- **A different trade at a nonce already claimed** is refused.
+- **A trade already signed at one nonce is not signed at another** while the
+  first nonce is unconsumed on chain. The signer reads the account's nonce
+  from the chain to tell; if it cannot read it, it refuses that trade.
+- **A bundle that lands in part** (the approval in, the swap not) leaves an
+  approval for one swap's exact amount to a listed router. Setting it back
+  to zero is a way out and always signs.
+- **The budget** is debited once per attempt, when a buy is first signed,
+  whether or not the transaction later lands; a replacement is not debited
+  again. The window is rolling: the sum of the debits of the trailing
+  window, kept in one document per account and changed in a Firestore
+  transaction (serializable, by Firestore's own guarantee). A fixed window
+  would let twice the budget through across its boundary.
 - The claim and the debit are written before KMS is asked. A crash in between
   leaves a claimed record, and the same intent then completes it.
+- **A way out is recorded after it is signed, when the ledger can be
+  reached.** If it takes a nonce a trade holds, it replaces that trade on
+  chain when its fees are higher, and the record says so.
 
 Firestore's free tier (1 GiB, 50,000 reads and 20,000 writes a day, one
 database per project, the `(default)` one) is far above this load.
@@ -163,27 +194,33 @@ The signer classifies an intent from its target, calldata and value alone,
 then applies the first rule that matches.
 
 **Always signed: the way out.** These read no price, no token list, no
-router list, no budget and no chain state.
+router list, no budget, no chain state and no ledger (section 5). They
+depend on three things only: the caller check, the configuration loaded at
+start, and KMS.
 
 | Intent | Recognised by |
 |---|---|
 | Transfer of the native coin to a destination | Empty calldata, target on the destination list |
 | Transfer of any token to a destination | `transfer(to, amount)` with `to` on the destination list, no value |
 | An approval set back to zero | `approve(spender, 0)`, no value |
-| Cancelling a stuck transaction | Target is the wallet itself, no value, empty calldata, at a nonce the ledger already holds, with higher fees |
+| Cancelling a stuck transaction | Target is the wallet itself, no value, empty calldata, at any nonce (it need not be one the ledger holds: the stuck transaction may have come from break-glass) |
 
 **Signed under the trading rules.**
 
 - **An approval** for the exact amount of one swap, to a listed router (or,
   where the router pulls through Permit2, to Permit2 and then from Permit2
-  to the router). The approval is sent with the swap it serves, in one
-  request, and is signed only if that swap passes.
+  to the router, both as transactions). The approval is sent with the swap
+  it serves, as one bundle, and is signed only if that swap passes.
 - **A swap** through a listed router, whose calldata matches that router's
   template exactly, with the wallet as the recipient. Then:
-  - *A listed token* (bought or sold, with its pool): the minimum output
-    must be at least the signer's own quote from that pool at the latest
-    block, less the token's tolerance. The signer reads the chain itself for
-    this, through its own node endpoint.
+  - *A listed token against its listed pool's other asset* (bought or
+    sold, whatever the route): the minimum output must be at least the
+    signer's own quote from that pool for that amount at the latest block,
+    less the token's tolerance. The signer reads the chain itself for this,
+    through its own node endpoint.
+  - *A listed token against anything else* (an unlisted token, another
+    listed token, an asset that is not its pool's other side): refused. The
+    listed pool cannot price it. It goes through the pool's other asset.
   - *An unlisted token bought* with a reserve asset (the chain's
     stablecoins, ether and wrapped ether, named in the configuration): the
     amount spent, in dollars, counts against the budget for the window.
@@ -196,8 +233,23 @@ router list, no budget and no chain state.
 - **Anything else** is refused: "not a transaction this wallet signs".
 
 **A check that cannot run refuses that trade and nothing else** (D26). If
-the quote, the chain read or a template cannot be read, the swap is refused
-with the reason, and every way out above still signs.
+the quote, the chain read, the ledger or a template cannot be read, the swap
+is refused with the reason, and every way out above still signs.
+
+**The quote is the pool's live price, not an average (open with the
+owner).** D26 calls this policy the guard's checks, mirrored. The guard
+pairs its floor with a band against the pool's short average (D3), which is
+what stops a pushed pool. A quote "at the latest block" does not: whoever
+controls the engine can push the listed pool, ask for the signature while
+the quote reflects the push, and trade back afterwards. ADR-014 records
+this for pools with no history. Two ways to stand:
+
+- *Recommended for phase 2:* record it as the residual for every listed
+  pool, and add the short-average check for v3-style pools (with ADR-002
+  D10's slot count) in a later release, when such a pool is first listed.
+  The first venues (Uniswap v4 on Robinhood Chain, Uniswap v2 and Aerodrome
+  on Base) keep no usable history, so the check would protect none of them.
+- *Or* build the short-average check now, in the second slice.
 
 ### 7. Router templates
 
@@ -225,23 +277,51 @@ must be proved, on a fork, against what the router does:
   hidden behind the first, another recipient, a fee-on-top command, a sweep
   to another address, a wrong chain's router, trailing bytes.
 
-### 8. Creating the wallet: the seed and the import
+### 8. Creating the wallet: the seed and the import (open with the owner)
 
-- The app makes a seed phrase in the owner's browser, shows it once, derives
-  the key, and wraps it to the public key of a KMS import job. Only the
-  wrapped key leaves the browser (owner, 2026-11-26 and 2026-11-27).
-- Import method: `RSA_OAEP_4096_SHA256`. The key, in PKCS #8 DER, is wrapped
-  directly with RSA-OAEP and SHA-256, with no second wrapping key. A browser
-  can do that with its built-in cryptography; the PKCS #8 encoding of a
-  secp256k1 key is built by hand, since browsers do not handle that curve.
-- An import job expires three days after it is created.
-- The signer creates the import job, hands out its public key, and imports
-  the wrapped key into a key marked import-only. Its service account holds
-  the import permissions on that one key ring.
+What is fixed (owner, 2026-11-26 and 2026-11-27): the key is made from a
+seed phrase in the owner's browser, the seed is shown once, and only the
+key wrapped to a KMS import job leaves the browser.
+
+Facts (Google's documentation, 2026-12-04): import method
+`RSA_OAEP_4096_SHA256` wraps the key, in PKCS #8 DER, directly with RSA-OAEP
+and SHA-256, with no second wrapping key; an import job expires three days
+after it is created. The PKCS #8 encoding of a secp256k1 key is built by
+hand, since browsers do not handle that curve.
+
+**Where the creation page runs decides who is trusted at that moment.**
+ADR-014 puts it in the app. Then the app serves the page that holds the
+seed and relays the import job's public key, so a compromised app at
+creation takes the whole wallet, by changing the page or by handing the
+browser a wrapping key of its own (found in review, 2026-12-04). The
+owner's address check does not catch the second: the address is the same.
+Checking the import job's attestation in that page does not help either,
+since the same app serves the code that checks. D26 bounds a compromised
+app by the budget; this path is outside that bound. Story 27 names only a
+trojan in the browser.
+
+- **Option A, as ADR-014 has it: the app's creation screen.** The signer
+  creates the import job and imports the wrapped key; its service account
+  holds the import permission, granted by the owner for the creation and
+  revoked after it, and the endpoints refuse once the account has a key.
+  The residual is recorded: a compromised app at the moment of creation
+  takes the wallet.
+- **Option B, recommended: a standalone creation page, and the import under
+  the owner's own identity.** The page is a single file in this repository,
+  opened from a checkout like the verifier page, with no network access.
+  The owner creates the import job with their own identity and gives the
+  page its public key; the page makes the seed, shows it, and writes out
+  the wrapped key; the owner imports it with a script here. The app, the
+  engine and the signer service take no part and hold no import permission.
+  The cost is a few commands on the deploy device, once per wallet.
+
+Either way:
+
 - **The owner checks the address before funding it:** the address the signer
-  reports must be the one the seed gives in an ordinary wallet. The creation
-  screen asks for this, and the first manual test of phase 2 is a small
-  round trip in and out (D26).
+  reports must be the one the seed gives in an ordinary wallet, and the
+  first manual test of phase 2 is a small round trip in and out (D26).
+- New key versions and import jobs in the project raise an alert (section
+  11).
 
 ### 9. Configuration
 
@@ -259,7 +339,10 @@ Changing it is a deploy by the owner.
   project: the key ring, the service account, the Cloud Run service, the
   Firestore database, the secret, the audit configuration and the alerts.
   The owner applies it from their own machine. No workflow, in either
-  repository, has an identity in that project.
+  repository, has an identity in that project. Pulumi's state is kept in a
+  bucket in the signer's own project, not in Pulumi's cloud, which would
+  put a third party's account in the trust path. The node endpoint's value
+  is put in the secret by hand; the program holds the secret's name only.
 - **The test instance** runs in the tracker's dev project with a test key,
   for testnets and forks. It is the same code at a pinned commit of this
   repository, built and deployed by portfolio-tools' dev deploy.
@@ -273,9 +356,14 @@ Changing it is a deploy by the owner.
 
 - KMS signatures are Data Access audit entries, which are off by default.
   The Pulumi program turns them on for KMS in the signer's project.
+- Firestore's writes are logged the same way, and turned on too: whoever
+  can edit the ledger can reset the budget. (That Firestore writes are Data
+  Access entries, off by default, was not read from the documentation: to
+  verify.)
 - Alerts to the owner's phone: a signature made by any identity but the
-  signer's service account; any change of permissions in the project; any
-  new revision of the service.
+  signer's service account; a write to the ledger by any identity but that
+  one; a new key version or import job; any change of permissions in the
+  project; any new revision of the service.
 - The freeze stays a runbook entry (ADR-001): revoke the service account's
   permission on the key, or disable the key version.
 - Break-glass: a script that signs a transaction with the key from the
@@ -321,7 +409,8 @@ read.
 2. **The trading wallet's policy.** The ways out; approvals; the templates
    for the Universal Router and Aerodrome's router with their fork proofs
    and must-fail lists; the listed-token quote; the budget.
-3. **Creation and operations.** The import; the break-glass script; the
+3. **Creation and operations.** The wallet's creation, by the option the
+   owner takes in section 8; the break-glass script; the
    Pulumi program with the audit configuration and the alerts; the runbook
    (deploy, list a token, add a destination, freeze, break-glass).
 
@@ -330,8 +419,10 @@ read.
 - **Hermetic:** a fake KMS holding an anvil key; the ledger behind a small
   interface with an in-memory implementation; template vectors captured from
   real transactions of each router; every refusal in a must-fail list; one
-  property stated as a test: with at least one destination, no state of the
-  lists, the quote, the budget or the ledger makes a way out refuse.
+  property stated as a test: with at least one destination, a way out signs
+  whatever the lists, the quote, the budget and the ledger hold, and with
+  the chain and Firestore both unreachable. Its only dependencies are the
+  caller check, the configuration loaded at start, and KMS.
 - **Fork:** an anvil fork pinned to a block, run from a committed state dump
   with no node key in CI: each template's reading against what the router
   does (section 7).
@@ -346,13 +437,19 @@ read.
   from a browser, on the test key. Google's pages support it only when read
   together, and are silent on what browsers offer.
 - The error Firestore returns when the "must not exist" precondition fails.
+- That Firestore's data writes appear in the audit log once turned on, and
+  under which entry type.
+- That the recovery id search and the low-S normalisation hold on signatures
+  from the real KMS, on the test key.
 - The Universal Router's command encoding for v2, v3 and v4 exact-in swaps
   and its Permit2 path, and Aerodrome's router, read from the deployed
   contracts on a fork. Nothing about them is taken from memory.
 - Whether three transactions a slice (two approvals and the swap) are
   acceptable where a router pulls through Permit2, or whether the approval
   to Permit2 is made once for the order's whole amount. The second widens
-  "an exact approval for one swap" and would be the owner's call.
+  "an exact approval for one swap" and would be the owner's call. A signed
+  permit in the router's calldata is not an option: the signer signs no
+  typed data (section 3).
 - What an HSM key costs a month. Not read.
 
 ## Consequences
@@ -363,4 +460,13 @@ read.
 - A new router costs a signer release and the owner's read.
 - The test instance and the live one can drift if the pinned commit and the
   owner's deploy differ; the app shows each instance's version.
-- The residuals are those of D26 and story 27, unchanged.
+- The residuals are those of D26 and story 27, with two this record makes
+  explicit and the owner is asked to settle: a listed token's check is
+  against the pool's live price (section 6), and who is trusted when the
+  wallet is created (section 8).
+- **Once agreed, the same pull request amends ADR-001's signer paragraph and
+  story 27** with what this record adds to the rules: the refusal of an
+  unlisted token against another, and of a listed token against anything but
+  its pool's other asset; the cancel at any nonce; the way out standing
+  outside the never-send-twice rules; the rolling window; and whichever
+  options the owner takes in sections 6 and 8.
