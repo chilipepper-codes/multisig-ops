@@ -149,7 +149,8 @@ export interface Harness {
   readonly server: Server;
 }
 
-export async function harness(policy?: AccountPolicy): Promise<Harness> {
+/** The service's clock is the harness's NOW unless a test moves it. */
+export async function harness(policy?: AccountPolicy, now: () => Date = () => NOW): Promise<Harness> {
   const key = new FakeKey(ANVIL_KEY_0, ANVIL_KEY_2);
   const store = new MemoryStore();
   const chain = new FakeChain();
@@ -164,7 +165,7 @@ export async function harness(policy?: AccountPolicy): Promise<Harness> {
     callers: fakeCallers,
     logger,
     ...(policy === undefined ? {} : { policyFor: () => policy }),
-    now: () => NOW,
+    now,
   });
   return { service, key, store, chain, caller, logger, server };
 }

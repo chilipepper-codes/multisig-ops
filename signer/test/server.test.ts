@@ -72,7 +72,7 @@ describe("POST /v1/sign", () => {
 });
 
 describe("GET /v1/accounts/{account}", () => {
-  it("describes the account: its address and, per chain, its destinations and fee bounds", async () => {
+  it("describes the account: its address and, per chain, its destinations, fee bounds and count of ways out", async () => {
     const { port } = await serve();
     const answer = await call(port, "GET", "/v1/accounts/trading", engine);
     expect(answer.status).toBe(200);
@@ -90,6 +90,7 @@ describe("GET /v1/accounts/{account}", () => {
           tradeMaxGas: "1000000",
           wayOutMaxFeePerGasWei: "1000000000000",
           wayOutMaxGas: "200000",
+          wayOutCount: { signedInLastHour: 0, maxPerHour: 100 },
         },
         { chainId: 8453, name: "base", destinations: [] },
       ],

@@ -21,6 +21,7 @@ import {
   trade,
   TRADE_GAS_CAP,
   WAY_OUT_FEE_CEILING,
+  WAY_OUT_MAX_PER_HOUR,
   waysOut,
   WALLET,
   USDC,
@@ -100,6 +101,12 @@ const serviceCases: Partial<Record<Rule, ServiceCase>> = {
   "gas-cap": { intents: [trade({ gas: TRADE_GAS_CAP + 1n })] },
   "way-out-fee-bound": {
     intents: [{ ...(waysOut(7).cancel as Intent), maxFeePerGas: WAY_OUT_FEE_CEILING + 1n }],
+  },
+  "way-out-count-reached": {
+    arrange: async (h) => {
+      for (let i = 0; i < WAY_OUT_MAX_PER_HOUR; i++) await signed(h, [waysOut(7).cancel as Intent]);
+    },
+    intents: [waysOut(7).cancel as Intent],
   },
   "nonce-held-by-another-trade": {
     arrange: (h) => signed(h, [trade()]),

@@ -21,6 +21,9 @@ export const RULES = {
   // A way out's own fee bound (section 5; owner, 2026-12-10): configuration only.
   "way-out-fee-bound":
     "This way out's maximum fee per gas or gas limit is above this chain's bound for ways out. Send it again within the bound; past it, sign it with the break-glass script from your own cloud identity, or restore the wallet from its seed.",
+  // The count of ways out (section 5; owner, 2026-12-10): the service's own memory only.
+  "way-out-count-reached":
+    "This wallet has signed as many ways out on this chain in the last hour as its configuration allows. Send it again once the next one is free; until then, sign it with the break-glass script from your own cloud identity, or restore the wallet from its seed.",
 
   // The trading wallet's policy (section 6).
   "not-a-wallet-transaction":
