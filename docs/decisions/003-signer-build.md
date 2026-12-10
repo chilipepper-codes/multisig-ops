@@ -177,16 +177,15 @@ the same nonce.
   transaction can pay: the gas limit is the engine's to set as well. So a
   trade also has a cap on its gas limit, per chain, and the fees it can pay
   count in the rolling budget of section 6.
-- **A way out's fees: proposed, for the owner to confirm.** Without any
-  bound, a compromised app can spend the wallet's native coin on fees in
+- **A way out has its own fee bound** (owner, 2026-12-10). Without any
+  bound, a compromised app could spend the wallet's native coin on fees in
   one transaction, with a cancel that carries a huge fee. Tokens and
   stablecoins are not touched; the native coin is, and that includes
-  proceeds if sales are made into ether. Proposed: a way out has its own
-  ceiling and gas cap, set well above the trade's, in the configuration.
-  It is a fixed number read at start, not a figure computed from prices,
-  which is the kind of check the owner accepts on a way out (below). Past
-  it, the owner signs with break-glass or uses the seed. The other choice
-  is no bound, with the native coin recorded as a residual.
+  proceeds if sales are made into ether. So a way out has its own ceiling
+  and gas cap, per chain, set well above the trade's, in the
+  configuration. It is a fixed number read at start, not a figure computed
+  from prices, which is the kind of check the owner accepts on a way out
+  (below). Past it, the owner signs with break-glass or uses the seed.
 
 **The chain counts the nonces, not the ledger.** The engine picks each
 nonce from the chain. The ledger is not a counter: it only records which
@@ -210,9 +209,9 @@ The rules below apply to approvals and swaps.
 *What the owner meant by "nothing stops the way out"* (2026-12-10): the
 risk controls, which are computed from outside input such as prices and
 carry complex logic. A simple check is not excluded, and the owner asked
-whether the nonce check could then bind a way out too. The reviewer's
-answer, for the owner to confirm: it is left out for two reasons that are
-not about its complexity.
+whether the nonce check could then bind a way out too. It stays left out
+(agreed with the owner, 2026-12-10), for two reasons that are not about
+its complexity.
 
 - It would protect nothing. The rule exists so that a trade does not run
   twice. A way out signed twice sends more of the wallet to the owner's own
@@ -224,8 +223,8 @@ not about its complexity.
   the cancel itself, which by design takes a nonce a trade holds.
 
 What does bind a way out is what the signer holds by itself: the caller
-check, the destination list, the exact shape of the calldata, and the fee
-bound proposed above.
+check, the destination list, the exact shape of the calldata, and its fee
+bound.
 
 One Firestore document per (account, chain, nonce), created with the
 precondition "must not exist", which Firestore applies atomically. It holds
@@ -275,6 +274,25 @@ start, and KMS.
 | Transfer of any token to a destination | `transfer(to, amount)` with `to` on the destination list, no value |
 | An approval set back to zero | `approve(spender, 0)`, no value |
 | Cancelling a stuck transaction | Target is the wallet itself, no value, empty calldata, at any nonce (it need not be one the ledger holds: the stuck transaction may have come from break-glass) |
+
+**Open: the approval reset on a contract that is not an ERC-20** (found in
+the review of the core, 2026-12-10). The signer sees a target address and
+calldata; it cannot see what kind of contract the target is. The app only
+ever resets approvals on tokens, but the question is what a compromised app
+could have signed: the same bytes sent to an NFT contract mean "approve
+this address for token number 0" (ERC-721 uses the same function), which
+hands over that NFT if the wallet holds it. This wallet sets no approval on
+an NFT and holds none by design (range positions are the Safe's path), and
+Uniswap's position NFTs number from 1, so the exposure is an NFT numbered 0
+that reached the wallet some other way. Telling an ERC-20 from an NFT needs
+a read of the contract, which a way out must not depend on, and which the
+contract itself answers. Proposed to the owner: the reset is signed only
+for a spender the signer knows, which are the listed routers, Permit2, and
+a list of routers taken off the list since, kept for revoking only. Those
+are the only spenders this system ever approves, and an NFT approved to one
+of them is of no use to a thief. An approval made outside the signer, with
+the seed in another wallet, is then revoked from that wallet or with
+break-glass.
 
 **Signed under the trading rules.**
 
