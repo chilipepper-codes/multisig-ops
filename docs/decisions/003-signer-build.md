@@ -117,7 +117,8 @@ against its own list as well.
   or a refusal out. A refusal carries the rule's name and a sentence for the
   owner. A bundle is signed whole or not at all.
 - `GET /v1/accounts/{account}`: the wallet's address, its destinations, its
-  routers and listed tokens, and what is left of its budget. The app shows
+  routers and listed tokens, what is left of its budget, and the ways out
+  signed in the last hour with their limit (section 5). The app shows
   the deposit address only once a destination exists (D26).
 - `POST /v1/accounts/{account}/import-job` and `POST
   /v1/accounts/{account}/import`: the wallet's creation (section 8). Both
@@ -247,7 +248,8 @@ the same nonce.
 
   The count is shown (owner, 2026-12-10). `GET /v1/accounts/{account}`
   returns, per chain, how many ways out were signed in the last hour and
-  the limit, and the app shows both on the wallet (portfolio-tools'
+  the limit (`wayOutCount: { signedInLastHour, maxPerHour }`), and the app
+  shows both on the wallet (portfolio-tools'
   roadmap, phase 2).
 
 **The chain counts the nonces, not the ledger.** The engine picks each
