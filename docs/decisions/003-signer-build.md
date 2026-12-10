@@ -189,6 +189,20 @@ the same nonce.
   its maximum fee when it is first signed, a replacement for the increase,
   in the same commit as the claim. No price is read, and a buy cannot
   block a sale.
+
+  The owner's reply (2026-12-10): yes to counting fees in the native coin,
+  then a question, whether a bound per transaction is not enough, since
+  other controls keep the wallet from transacting without end. The bound
+  per transaction exists (the cap and the ceiling above). The other
+  controls do not: on this wallet the budget counts the dollars spent on
+  unlisted tokens, a sale and a trade of a listed token debit nothing, and
+  a thousand small trades each pass. The limits that count transactions are
+  the guard's, on the Safe, not here. So the number still needs a bound,
+  and there are two: the allowance above, or a count of trade transactions
+  per hour kept in memory, the mechanism now used for the ways out (below).
+  The count is simpler and cannot fail; its bound is looser (the count
+  times one transaction's cap times its ceiling). Recommended: the count.
+  Still the owner's to choose; neither is built.
 - **A way out has its own fee bound** (owner, 2026-12-10). Without any
   bound, a compromised app could spend the wallet's native coin on fees in
   one transaction, with a cancel that carries a huge fee. Tokens and
@@ -198,22 +212,43 @@ the same nonce.
   configuration. It is a fixed number read at start, not a figure computed
   from prices, which is the kind of check the owner accepts on a way out
   (below). Past it, the owner signs with break-glass or uses the seed.
-- **Open: how many ways out** (found in the review of slice 2, 2026-12-10;
-  put to the owner). The bound above is per transaction. Nothing bounds
-  their number, and a way out reads no ledger, so none can be counted
-  there. A compromised app can ask for approval resets or token transfers
-  on a contract of its own that uses up the whole gas limit (the signer
-  cannot tell a token from any other contract), each paying the way out's
-  gas cap times its fee ceiling, one after another, until the native coin
-  is gone. The fees go to whoever builds the block: on Base and Robinhood
-  Chain the chain's own sequencer, so nobody gains and the loss is the
-  wallet's native coin; on Ethereum a block builder can be the attacker.
-  Tokens and stablecoins are not touched. Proposed: a count kept in the
-  signer's memory, a fixed number of ways out per hour per wallet, in the
-  configuration. It reads no ledger, no chain and no price, so it cannot
-  fail; past it, the owner signs with break-glass or uses the seed. A
-  restart of the service resets the count, and the service runs as one
-  instance.
+- **Ways out are counted** (found in the review of slice 2; owner,
+  2026-12-10). The bound above is per transaction. Nothing bounded their
+  number, and a way out reads no ledger, so none can be counted there. A
+  compromised app can ask for approval resets or token transfers on a
+  contract of its own that uses up the whole gas limit (the signer cannot
+  tell a token from any other contract), each paying the way out's gas cap
+  times its fee ceiling, one after another, until the native coin is gone.
+  The fees go to whoever builds the block: on Base and Robinhood Chain the
+  chain's own sequencer, so nobody gains and the loss is the wallet's
+  native coin; on Ethereum a block builder can be the attacker. Tokens and
+  stablecoins are not touched.
+
+  So the signer counts them, in memory: at most `wayOutMaxPerHour` ways
+  out per wallet and chain in any rolling hour, a number in the
+  configuration. Every kind counts (a transfer to a destination, an
+  approval reset, a cancel). The count reads no ledger, no chain and no
+  price, so it cannot fail. Past it a way out is refused with the rule
+  `way-out-count-reached` and the time at which the next one is free;
+  until then the owner signs with break-glass or uses the seed. A request
+  that got no signature (KMS did not answer) does not count. A restart of
+  the service empties the count, and two instances would each keep their
+  own, so the service runs as one instance (the Pulumi program pins it,
+  slice 3).
+
+  What the count is and is not. It limits a rate: the worst hour costs the
+  count times the way out's gas cap times its fee ceiling, which gives the
+  alert (section 11) and the freeze the time to act. It is not a cap on
+  the loss: a wallet holding less native coin than that worst hour is
+  emptied of it within the hour all the same. The number is set large
+  enough that it never stops a real evacuation (a transfer and a reset for
+  every token held, the native coin, the cancels): the owner asked for a
+  large number, and 100 is the first value.
+
+  The count is shown (owner, 2026-12-10). `GET /v1/accounts/{account}`
+  returns, per chain, how many ways out were signed in the last hour and
+  the limit, and the app shows both on the wallet (portfolio-tools'
+  roadmap, phase 2).
 
 **The chain counts the nonces, not the ledger.** The engine picks each
 nonce from the chain. The ledger is not a counter: it only records which
@@ -292,35 +327,46 @@ The signer classifies an intent from its target, calldata and value alone,
 then applies the first rule that matches.
 
 **Always signed: the way out.** These read no price, no token list, no
-router list, no budget, no chain state and no ledger (section 5). They
-depend on three things only: the caller check, the configuration loaded at
-start, and KMS.
+budget, no chain state and no ledger (section 5). They
+depend on four things only: the caller check, the configuration loaded at
+start, the count of ways out the service keeps in its own memory
+(section 5), and KMS.
 
 | Intent | Recognised by |
 |---|---|
 | Transfer of the native coin to a destination | Empty calldata, target on the destination list |
 | Transfer of any token to a destination | `transfer(to, amount)` with `to` on the destination list, no value |
-| An approval set back to zero | `approve(spender, 0)`, no value |
+| An approval set back to zero | `approve(spender, 0)`, no value, for a spender the signer knows (below) |
 | Cancelling a stuck transaction | Target is the wallet itself, no value, empty calldata, at any nonce (it need not be one the ledger holds: the stuck transaction may have come from break-glass) |
 
-**Open: the approval reset on a contract that is not an ERC-20** (found in
-the review of the core, 2026-12-10). The signer sees a target address and
-calldata; it cannot see what kind of contract the target is. The app only
-ever resets approvals on tokens, but the question is what a compromised app
-could have signed: the same bytes sent to an NFT contract mean "approve
-this address for token number 0" (ERC-721 uses the same function), which
-hands over that NFT if the wallet holds it. This wallet sets no approval on
-an NFT and holds none by design (range positions are the Safe's path), and
-Uniswap's position NFTs number from 1, so the exposure is an NFT numbered 0
-that reached the wallet some other way. Telling an ERC-20 from an NFT needs
-a read of the contract, which a way out must not depend on, and which the
-contract itself answers. Proposed to the owner: the reset is signed only
-for a spender the signer knows, which are the listed routers, Permit2, and
-a list of routers taken off the list since, kept for revoking only. Those
-are the only spenders this system ever approves, and an NFT approved to one
-of them is of no use to a thief. An approval made outside the signer, with
-the seed in another wallet, is then revoked from that wallet or with
-break-glass.
+**The approval reset is signed for known spenders only** (found in the
+review of the core; owner, 2026-12-10). The signer sees a target address
+and calldata; it cannot see what kind of contract the target is. The app
+only ever resets approvals on tokens, but the question is what a
+compromised app could have signed: the same bytes sent to an NFT contract
+mean "approve this address for token number 0" (ERC-721 uses the same
+function), which hands over that NFT if the wallet holds it. This wallet
+sets no approval on an NFT and holds none by design (range positions are
+the Safe's path), and Uniswap's position NFTs number from 1, so the
+exposure was an NFT numbered 0 that reached the wallet some other way.
+Telling an ERC-20 from an NFT needs a read of the contract, which a way out
+must not depend on, and which the contract itself answers.
+
+So the reset is a way out only when its spender is one the signer knows,
+from the configuration loaded at start, for that chain:
+
+- a listed router;
+- Permit2, as named by a listed router;
+- an address on the chain's `revokeOnlySpenders` list: routers taken off
+  the list since, kept so that what was approved to them can still be
+  revoked. Taking a router off the list means moving its address here (the
+  runbook, slice 3).
+
+Those are the only spenders this system ever approves, and an NFT approved
+to one of them is of no use to a thief. A reset for any other spender is
+refused with the rule `approval-reset-unknown-spender`. An approval made
+outside the signer, with the seed in another wallet, is revoked from that
+wallet or with break-glass.
 
 **Signed under the trading rules.**
 
@@ -483,8 +529,9 @@ One file per instance in this repository, validated at startup; the service
 refuses to start on an unknown field or a wallet address that does not match
 the key. Per chain: the routers with their template, the destinations, the
 listed tokens (token, pool, pool kind, tolerance), the reserve assets, the
-budget and its window, the fee ceiling for trades, and the name of the
-secret holding the node endpoint.
+budget and its window, the fee ceiling and gas cap for trades and for ways
+out, the number of ways out per hour, the spenders kept for revoking only,
+and the name of the secret holding the node endpoint.
 Changing it is a deploy by the owner.
 
 ### 10. Two instances, and who deploys each
@@ -518,7 +565,8 @@ Changing it is a deploy by the owner.
 - Alerts to the owner's phone: a signature made by any identity but the
   signer's service account; a write to the ledger by any identity but that
   one; a new key version or import job; any change of permissions in the
-  project; any new revision of the service.
+  project; any new revision of the service; a way out refused for the
+  count (section 5), read from the service's log.
 - The freeze stays a runbook entry (ADR-001): revoke the service account's
   permission on the key, or disable the key version.
 - Break-glass: a script that signs a transaction with the key from the
