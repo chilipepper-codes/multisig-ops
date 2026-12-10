@@ -1,8 +1,13 @@
 {
   "instance": "test",
   "audience": "https://signer-test.example.run.app",
-  "callers": ["engine@example-dev-project.iam.gserviceaccount.com"],
-  "firestore": { "project": "example-dev-project", "database": "(default)" },
+  "callers": [
+    "engine@example-dev-project.iam.gserviceaccount.com"
+  ],
+  "firestore": {
+    "project": "example-dev-project",
+    "database": "(default)"
+  },
   "accounts": [
     {
       "id": "trading",
@@ -13,21 +18,41 @@
         {
           "chainId": 31337,
           "name": "anvil-fork",
-          "destinations": ["0x70997970C51812dc3A010C7d01b50e0d17dc79C8"],
+          "destinations": [
+            "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+          ],
           "tradeMaxFeePerGasWei": "100000000000",
           "tradeMaxGas": "1000000",
           "wayOutMaxFeePerGasWei": "1000000000000",
           "wayOutMaxGas": "300000",
+          "routers": [],
+          "reserveAssets": [],
+          "listedTokens": [],
+          "etherPricedBy": null,
+          "budget": {
+            "dollars": "0",
+            "windowSeconds": 3600
+          },
           "nodeEndpointSecret": "signer-node-anvil-fork"
         },
         {
           "chainId": 84532,
           "name": "base-sepolia",
-          "destinations": ["0x70997970C51812dc3A010C7d01b50e0d17dc79C8"],
+          "destinations": [
+            "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+          ],
           "tradeMaxFeePerGasWei": "50000000000",
           "tradeMaxGas": "1000000",
           "wayOutMaxFeePerGasWei": "500000000000",
           "wayOutMaxGas": "300000",
+          "routers": [],
+          "reserveAssets": [],
+          "listedTokens": [],
+          "etherPricedBy": null,
+          "budget": {
+            "dollars": "0",
+            "windowSeconds": 3600
+          },
           "nodeEndpointSecret": "signer-node-base-sepolia"
         }
       ]

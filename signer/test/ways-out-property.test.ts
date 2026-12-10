@@ -10,7 +10,8 @@
 // without the ledger, the chain or a price.
 //
 // Every way out of section 6's first table is tried against every ledger
-// state below, with the chain read failing, with every policy this release
+// state below (a spent budget included), with the chain's reads failing (the
+// nonce and every call the quote makes), with every policy this release
 // knows (including one whose trade rules cannot run at all), at nonces a trade
 // holds and at nonces nobody holds, and with fees above the trade ceiling.
 
@@ -29,6 +30,7 @@ import {
   WAYS_OUT,
 } from "../src/ledger/records.js";
 import { WAY_OUT_RECORD_BUDGET_MS } from "../src/ledger/way-out-record.js";
+import { BUDGETS, budgetId, encodeBudget } from "../src/ledger/budget-record.js";
 import { transactionContentHash } from "../src/intent.js";
 import type { AccountPolicy } from "../src/policy/policy.js";
 import { refuse } from "../src/refusal.js";
@@ -37,6 +39,7 @@ import {
   CHAIN_WITHOUT_DESTINATION,
   FEE_CEILING,
   harness,
+  NOW,
   trade,
   TRADE_GAS_CAP,
   WAY_OUT_FEE_CEILING,
@@ -71,6 +74,12 @@ const ledgerStates: Record<string, (h: Harness, nonce: number) => void> = {
       h.store.put(CONTENT_INDEX, contentIndexId(WALLET, CHAIN, transactionContentHash(intent)), { nonce: "99" });
     }
   },
+  "a budget spent to its last micro-dollar": (h) => {
+    h.store.put(BUDGETS, budgetId(WALLET, CHAIN), encodeBudget([{ attemptId: "spent", at: NOW.toISOString(), microDollars: 10n ** 15n }]));
+  },
+  "a budget record that cannot be read": (h) => {
+    h.store.put(BUDGETS, budgetId(WALLET, CHAIN), { debits: "not json" });
+  },
   "a ledger that cannot be reached": (h) => {
     h.store.unavailable = true;
   },
@@ -79,7 +88,7 @@ const ledgerStates: Record<string, (h: Harness, nonce: number) => void> = {
 const policies: Record<string, AccountPolicy | undefined> = {
   "the trading wallet's policy": undefined,
   "a policy that allows every trade": testPolicy(),
-  "a policy that refuses every trade": testPolicy(refuse("trades-not-built")),
+  "a policy that refuses every trade": testPolicy(refuse("not-a-wallet-transaction")),
   "a policy whose trade rules cannot run": brokenTradePolicy,
 };
 
@@ -91,6 +100,7 @@ describe("a way out always signs", () => {
           for (const [kind, intent] of Object.entries(waysOut(nonce))) {
             const h = await harness(policy);
             h.chain.count = "fails";
+            h.caller.fails = true;
             arrange(h, nonce);
             const result = await h.service.sign([intent]);
             expect(result, `${kind} at nonce ${nonce}`).toMatchObject({ result: "signed" });
@@ -102,6 +112,7 @@ describe("a way out always signs", () => {
             expect(parsed.value ?? 0n).toBe(intent.value);
             expect(parsed.data ?? "0x").toBe(intent.data);
             expect(h.chain.reads, "a way out never reads the chain").toBe(0);
+            expect(h.caller.calls, "a way out never asks for a quote").toBe(0);
             expect(h.key.signCalls).toBe(1);
           }
         }
@@ -215,7 +226,7 @@ describe("a way out always signs", () => {
     const outs = waysOut(7);
     expect(await h.service.sign([onChain(outs["approval-to-zero"] as Intent)])).toMatchObject({ result: "signed" });
     expect(await h.service.sign([onChain(outs.cancel as Intent)])).toMatchObject({ result: "signed" });
-    expect(await h.service.sign([onChain(outs["native-transfer"] as Intent)])).toMatchObject({ rule: "trades-not-built" });
-    expect(await h.service.sign([onChain(outs["token-transfer"] as Intent)])).toMatchObject({ rule: "trades-not-built" });
+    expect(await h.service.sign([onChain(outs["native-transfer"] as Intent)])).toMatchObject({ rule: "not-a-wallet-transaction" });
+    expect(await h.service.sign([onChain(outs["token-transfer"] as Intent)])).toMatchObject({ rule: "not-a-wallet-transaction" });
   });
 });

@@ -3,9 +3,8 @@
 // unknown field, a missing one, or (in start.ts) an account whose configured
 // address is not the one its key gives.
 //
-// This release reads only what the core needs. The trading policy's fields of
-// section 9 (routers, listed tokens, reserve assets, the budget) come with it,
-// in the next slice; until then they are unknown fields and refused.
+// The trading policy's fields of section 9 (routers, reserve assets, listed
+// tokens, the budget) are read in trade-config.ts.
 
 import type { Address } from "viem";
 import {
@@ -20,6 +19,7 @@ import {
   MAX_UINT64,
   safeInteger,
 } from "./strict-json.js";
+import { readTradeConfig, TRADE_FIELDS, type TradeConfig } from "./trade-config.js";
 
 /** The account kinds this release knows. Phase 6 adds the Safe's app key. */
 export const ACCOUNT_KINDS = ["trading-wallet"] as const;
@@ -43,6 +43,8 @@ export interface ChainConfig {
   readonly wayOutMaxGas: bigint;
   /** The Secret Manager secret holding this chain's node endpoint; its value is never in a file. */
   readonly nodeEndpointSecret: string;
+  /** Routers, reserve assets, listed tokens, the budget (trade-config.ts). */
+  readonly trade: TradeConfig;
 }
 
 export interface AccountConfig {
@@ -155,6 +157,7 @@ function readChain(json: unknown, where: string, accountAddress: Address): Chain
     name: matching(raw.name, ID, `${where}.name`),
     destinations,
     ...fees,
+    trade: readTradeConfig(raw, where),
     nodeEndpointSecret: matching(raw.nodeEndpointSecret, SECRET_NAME, `${where}.nodeEndpointSecret`),
   };
 }
@@ -168,6 +171,7 @@ const CHAIN_FIELDS = [
   "wayOutMaxFeePerGasWei",
   "wayOutMaxGas",
   "nodeEndpointSecret",
+  ...TRADE_FIELDS,
 ] as const;
 
 /** The least gas any transaction takes: a gas limit below it is a mistake. */

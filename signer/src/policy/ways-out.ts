@@ -48,6 +48,10 @@ export function recogniseWayOut(intent: Intent, account: AccountConfig, chain: C
     return isDestination(firstAddress, chain) ? "token-transfer" : undefined;
   }
   if (selector === APPROVE_SELECTOR) {
+    // SEAM, pending the owner (2026-12-10): which spenders an approval reset is
+    // signed for. Today any spender, as section 6's table reads; a proposal
+    // (listed routers, Permit2 and a revoke-only list) is with the owner.
+    // Nothing is built for it yet: a decision lands here, on `firstAddress`.
     return secondWord === ZERO_WORD ? "approval-to-zero" : undefined;
   }
   return undefined;

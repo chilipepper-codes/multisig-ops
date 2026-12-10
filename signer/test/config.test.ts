@@ -20,7 +20,7 @@ describe("the example configuration of a test instance", () => {
   it("holds no secret: only the names of secrets", () => {
     const text = JSON.stringify(example);
     expect(text).not.toMatch(/https:\/\/(?!signer-test\.example\.run\.app)/);
-    expect(text).not.toMatch(/key=|apikey|token/i);
+    expect(text).not.toMatch(/key=|apikey|[?&]token=|bearer/i);
   });
 });
 
@@ -41,7 +41,8 @@ describe("parseConfig", () => {
     ["an unknown top-level field", (c) => { c.routers = []; }],
     ["a missing top-level field", (c) => { delete c.audience; }],
     ["an unknown account field", (c) => { account(c).budget = "1"; }],
-    ["an unknown chain field (the trading policy's, not built yet)", (c) => { chain(c).listedTokens = []; }],
+    ["an unknown chain field", (c) => { chain(c).pools = []; }],
+    ["a missing trading field", (c) => { delete chain(c).budget; }],
     ["a missing chain field", (c) => { delete chain(c).tradeMaxFeePerGasWei; }],
     ["no callers", (c) => { c.callers = []; }],
     ["a duplicate caller", (c) => { c.callers = ["a@b.iam.gserviceaccount.com", "a@b.iam.gserviceaccount.com"]; }],

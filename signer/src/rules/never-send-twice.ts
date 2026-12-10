@@ -15,7 +15,9 @@
 //                 attempt, same target, calldata, value and gas limit, both
 //                 fees higher; the record is rewritten before the key is asked;
 //               - finds free nonces: the claims are created, all in one commit,
-//                 with the "must not exist" precondition, after checking that
+//                 with the "must not exist" precondition, together with the
+//                 buy's budget debit when there is one (budget.ts), after
+//                 checking that
 //                 - no attempt of the request is held at any other nonce,
 //                   consumed or not: the signer cannot tell whether the
 //                   attempt's own transaction consumed it, so a resumed trade
@@ -48,6 +50,7 @@ import {
 } from "../ledger/records.js";
 import { LedgerUnavailable, type DocumentWrite, type LedgerStore, type StoredDocument } from "../ledger/store.js";
 import { refuse, type Refusal } from "../refusal.js";
+import { debitWrite, type BudgetDebit } from "./budget.js";
 import type { SignedTransaction } from "../signing/sign-transaction.js";
 
 /** One intent of a request, as the ledger holds it after claim(). */
@@ -72,9 +75,19 @@ export class NeverSendTwice {
     private readonly now: () => Date,
   ) {}
 
-  async claim(address: Address, chainId: number, intents: readonly Intent[]): Promise<Claim | Refusal> {
+  /**
+   * `debit` is a buy's charge against the budget: written with the claims
+   * when the nonces are free, never for the same request again or a
+   * replacement (the attempt was debited when it was first claimed).
+   */
+  async claim(
+    address: Address,
+    chainId: number,
+    intents: readonly Intent[],
+    debit?: BudgetDebit,
+  ): Promise<Claim | Refusal> {
     try {
-      return await this.claimOrRefuse(address, chainId, intents);
+      return await this.claimOrRefuse(address, chainId, intents, debit);
     } catch (error) {
       if (error instanceof LedgerUnavailable) return refuse("ledger-unavailable");
       if (error instanceof MalformedRecord) return refuse("ledger-inconsistent", error.message);
@@ -93,13 +106,18 @@ export class NeverSendTwice {
     }
   }
 
-  private async claimOrRefuse(address: Address, chainId: number, intents: readonly Intent[]): Promise<Claim | Refusal> {
+  private async claimOrRefuse(
+    address: Address,
+    chainId: number,
+    intents: readonly Intent[],
+    debit: BudgetDebit | undefined,
+  ): Promise<Claim | Refusal> {
     const recordIds = intents.map((intent) => nonceClaimId(address, chainId, intent.nonce));
     const documents = await Promise.all(recordIds.map((id) => this.store.get(NONCE_CLAIMS, id)));
     const held = documents.filter((document) => document !== undefined);
 
     if (held.length === 0) {
-      return this.claimFreeNonces(address, chainId, intents, recordIds);
+      return this.claimFreeNonces(address, chainId, intents, recordIds, debit);
     }
     if (held.length === intents.length) {
       const entries = sameIntentsAgain(intents, recordIds, documents);
@@ -148,6 +166,7 @@ export class NeverSendTwice {
     chainId: number,
     intents: readonly Intent[],
     recordIds: readonly string[],
+    debit: BudgetDebit | undefined,
   ): Promise<Claim | Refusal> {
     const contentHashes = intents.map((intent) => transactionContentHash(intent));
     if (new Set(contentHashes).size !== contentHashes.length) {
@@ -200,7 +219,16 @@ export class NeverSendTwice {
       }
     }
 
-    const claimedAt = this.now().toISOString();
+    const now = this.now();
+    const claimedAt = now.toISOString();
+    // The buy's debit, on the budget's version read here: one commit with the claims.
+    let budgetWrite: DocumentWrite | undefined;
+    if (debit !== undefined) {
+      const swap = intents.at(-1) as Intent;
+      const write = await debitWrite(this.store, address, chainId, swap.attemptId, debit, now);
+      if ("result" in write) return write;
+      budgetWrite = write;
+    }
     const records = intents.map((intent) => claimFromIntent(intent, claimedAt));
     const writes: DocumentWrite[] = [
       ...records.map((record, i) => ({
@@ -224,6 +252,7 @@ export class NeverSendTwice {
           precondition: existing === undefined ? ({ mustNotExist: true } as const) : { version: existing.version },
         };
       }),
+      ...(budgetWrite === undefined ? [] : [budgetWrite]),
     ];
     const result = await this.store.commit(writes);
     if (result.status === "conflict") return refuse("ledger-conflict");

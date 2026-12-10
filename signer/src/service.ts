@@ -9,7 +9,8 @@
 //      the trade rules; recorded afterwards if the ledger can be reached
 //      (sections 5 and 6, D26);
 //   3. otherwise trades: the account's policy, the fee ceiling and gas cap, then the
-//      never-send-twice rules, which claim the nonces before the key is asked;
+//      never-send-twice rules, which claim the nonces before the key is asked
+//      (and, for a buy of an unlisted token, debit the budget in the same commit);
 //   4. the key signs what is still unsigned, and the ledger stores it.
 // A bundle is signed whole or not at all.
 
@@ -22,6 +23,8 @@ import type { Logger } from "./log.js";
 import type { AccountPolicy, WayOutKind } from "./policy/policy.js";
 import { isRefusal, refuse, type Refusal } from "./refusal.js";
 import type { NeverSendTwice } from "./rules/never-send-twice.js";
+import { leftInWindow, readBudget } from "./rules/budget.js";
+import type { ListedToken, RouterConfig } from "./trade-config.js";
 import type { SigningKey } from "./kms/signing-key.js";
 import {
   KeyUnavailable,
@@ -51,6 +54,19 @@ export interface AccountView {
     readonly tradeMaxGas: string;
     readonly wayOutMaxFeePerGasWei: string;
     readonly wayOutMaxGas: string;
+    readonly routers: readonly RouterConfig[];
+    readonly listedTokens: readonly {
+      readonly token: Address;
+      readonly otherAsset: Address;
+      readonly pool: ListedToken["pool"];
+      readonly toleranceBps: number;
+    }[];
+    readonly budget: {
+      readonly dollars: string;
+      readonly windowSeconds: number;
+      /** Micro-dollars left in the window now; null when the ledger cannot be read. */
+      readonly leftMicroDollars: string | null;
+    };
   }[];
 }
 
@@ -84,15 +100,16 @@ export class SignerService {
     return outcome;
   }
 
-  account(id: string): AccountView | undefined {
+  async account(id: string): Promise<AccountView | undefined> {
     const account = findAccount(this.parts.config, id);
     if (account === undefined) return undefined;
+    const budgetsLeft = await Promise.all(account.chains.map((chain) => this.budgetLeft(account, chain)));
     return {
       id: account.id,
       kind: account.kind,
       instance: this.parts.config.instance,
       address: account.address,
-      chains: account.chains.map((chain) => ({
+      chains: account.chains.map((chain, i) => ({
         chainId: chain.chainId,
         name: chain.name,
         destinations: chain.destinations,
@@ -100,8 +117,25 @@ export class SignerService {
         tradeMaxGas: chain.tradeMaxGas.toString(),
         wayOutMaxFeePerGasWei: chain.wayOutMaxFeePerGasWei.toString(),
         wayOutMaxGas: chain.wayOutMaxGas.toString(),
+        routers: chain.trade.routers,
+        listedTokens: chain.trade.listedTokens,
+        budget: {
+          dollars: chain.trade.budget.dollars.toString(),
+          windowSeconds: chain.trade.budget.windowSeconds,
+          leftMicroDollars: budgetsLeft[i] ?? null,
+        },
       })),
     };
+  }
+
+  /** The budget left in the window, or null when the ledger cannot be read: the view never fails on it. */
+  private async budgetLeft(account: AccountConfig, chain: ChainConfig): Promise<string | null> {
+    try {
+      const { debits } = await readBudget(this.parts.ledgerStore, account.address, chain.chainId);
+      return leftInWindow(debits, chain.trade.budget, this.parts.now()).toString();
+    } catch {
+      return null;
+    }
   }
 
   private async signOrRefuse(intents: readonly Intent[]): Promise<Signed | Refusal> {
@@ -137,7 +171,7 @@ export class SignerService {
       }
     }
 
-    const claim = await this.parts.neverSendTwice.claim(account.address, chain.chainId, intents);
+    const claim = await this.parts.neverSendTwice.claim(account.address, chain.chainId, intents, classified.budgetDebit);
     if (isRefusal(claim)) return claim;
 
     // The claims are written; now the key is asked for what is not yet signed.
