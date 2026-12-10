@@ -11,7 +11,7 @@
 // holds and at nonces nobody holds, and with fees above the trade ceiling.
 
 import { parseTransaction, recoverTransactionAddress } from "viem";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Intent } from "../src/intent.js";
 import {
   ATTEMPT_INDEX,
@@ -24,6 +24,7 @@ import {
   nonceClaimId,
   WAYS_OUT,
 } from "../src/ledger/records.js";
+import { WAY_OUT_RECORD_BUDGET_MS } from "../src/ledger/way-out-record.js";
 import { transactionContentHash } from "../src/intent.js";
 import type { AccountPolicy } from "../src/policy/policy.js";
 import { refuse } from "../src/refusal.js";
@@ -120,6 +121,32 @@ describe("a way out always signs", () => {
     h.store.unavailable = true;
     expect(await h.service.sign([waysOut(7)["native-transfer"] as Intent])).toMatchObject({ result: "signed" });
     expect(h.logger.lines.map((line) => line.event)).toContain("way-out-not-recorded");
+  });
+
+  it("is returned within the recording's budget when the ledger hangs, and the missing record is logged", async () => {
+    const h = await harness();
+    const never = new Promise<never>(() => undefined);
+    h.store.get = () => never;
+    h.store.commit = () => never;
+    vi.useFakeTimers();
+    try {
+      let answered = false;
+      const answer = h.service.sign([waysOut(7).cancel as Intent]).then((result) => {
+        answered = true;
+        return result;
+      });
+      await vi.advanceTimersByTimeAsync(WAY_OUT_RECORD_BUDGET_MS - 1);
+      expect(answered).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(answered).toBe(true);
+      expect(await answer).toMatchObject({ result: "signed" });
+      expect(h.logger.lines.find((line) => line.event === "way-out-not-recorded")?.fields).toMatchObject({
+        error: `not recorded within ${WAY_OUT_RECORD_BUDGET_MS} ms`,
+      });
+      expect(WAY_OUT_RECORD_BUDGET_MS).toBe(2_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("is still refused when the key cannot sign it: KMS is its one dependency", async () => {

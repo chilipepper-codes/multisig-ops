@@ -16,7 +16,7 @@ import type { Address, Hex } from "viem";
 import { findAccount, findChain, type AccountConfig, type ChainConfig, type SignerConfig } from "./config.js";
 import { unsignedTransaction, type Intent } from "./intent.js";
 import type { LedgerStore } from "./ledger/store.js";
-import { recordWayOut } from "./ledger/way-out-record.js";
+import { recordWayOutWithin, WAY_OUT_RECORD_BUDGET_MS } from "./ledger/way-out-record.js";
 import type { Logger } from "./log.js";
 import type { AccountPolicy, WayOutKind } from "./policy/policy.js";
 import { isRefusal, refuse, type Refusal } from "./refusal.js";
@@ -163,20 +163,27 @@ export class SignerService {
     return { account, chain, key };
   }
 
-  /** Section 5: no ledger, no chain, no ceiling. Recorded afterwards if possible. */
+  /**
+   * Section 5: no ledger, no chain, no ceiling. Recorded afterwards if
+   * possible, within WAY_OUT_RECORD_BUDGET_MS, before the answer is sent.
+   */
   private async signWayOut(intent: Intent, kind: WayOutKind, account: AccountConfig, key: SigningKey): Promise<Signed | Refusal> {
     const signed = await this.askKey(key, account, intent);
     if (isRefusal(signed)) return signed;
     this.logSigned(`way-out:${kind}`, account, intent.chainId, intent.nonce, signed.hash);
     try {
-      await recordWayOut(this.parts.ledgerStore, {
-        address: account.address,
-        chainId: intent.chainId,
-        nonce: intent.nonce,
-        kind,
-        signed,
-        signedAt: this.parts.now().toISOString(),
-      });
+      await recordWayOutWithin(
+        this.parts.ledgerStore,
+        {
+          address: account.address,
+          chainId: intent.chainId,
+          nonce: intent.nonce,
+          kind,
+          signed,
+          signedAt: this.parts.now().toISOString(),
+        },
+        WAY_OUT_RECORD_BUDGET_MS,
+      );
     } catch (error) {
       this.parts.logger.warn("way-out-not-recorded", {
         account: account.id,

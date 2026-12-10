@@ -129,10 +129,13 @@ Where ADR-003 is silent, the more conservative reading was taken.
    stored, nothing is returned; the claimed record stays, and the same
    intent completes it (with a new signature: the first one never left the
    service).
-10. **A way out is recorded before the answer is sent**, best effort: a
-    failure is logged and the signed transaction is still returned. An
-    unreachable Firestore delays the answer by up to the client's timeout
-    (10 seconds per call); it never refuses the way out.
+10. **A way out is recorded before the answer is sent**, best effort and
+    within 2 seconds for the whole recording (`WAY_OUT_RECORD_BUDGET_MS`).
+    A failure, or a ledger that does not answer in time, is logged
+    (`way-out-not-recorded`) and the signed transaction is still returned:
+    a hanging Firestore delays a way out by at most 2 seconds and never
+    refuses it. The recording is not moved after the response, since Cloud
+    Run may throttle the CPU once the response is sent.
 11. **Checks that come before the way out** are the request's validity only:
     a known caller, a well-formed body, a known account and chain, a
     priority fee not above the maximum fee (no EIP-1559 transaction can carry
