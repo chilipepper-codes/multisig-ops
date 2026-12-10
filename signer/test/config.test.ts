@@ -1,0 +1,76 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { ConfigError, findAccount, findChain, parseConfig } from "../src/config.js";
+import { ANVIL_ADDRESS_0, ANVIL_ADDRESS_1 } from "./support/anvil.js";
+import { testConfigJson } from "./support/harness.js";
+
+type Json = Record<string, unknown>;
+const account = (config: Json): Json => (config.accounts as Json[])[0] as Json;
+const chain = (config: Json): Json => (account(config).chains as Json[])[0] as Json;
+
+describe("the example configuration of a test instance", () => {
+  const example = JSON.parse(readFileSync(new URL("../config/test-instance.example.json", import.meta.url), "utf8")) as unknown;
+
+  it("is valid, and uses anvil's well-known addresses", () => {
+    const config = parseConfig(example);
+    expect(config.accounts[0]?.address).toBe(ANVIL_ADDRESS_0);
+    expect(config.accounts[0]?.chains.map((c) => c.destinations)).toEqual([[ANVIL_ADDRESS_1], [ANVIL_ADDRESS_1]]);
+  });
+
+  it("holds no secret: only the names of secrets", () => {
+    const text = JSON.stringify(example);
+    expect(text).not.toMatch(/https:\/\/(?!signer-test\.example\.run\.app)/);
+    expect(text).not.toMatch(/key=|apikey|token/i);
+  });
+});
+
+describe("parseConfig", () => {
+  it("reads the test configuration, with its amounts as integers", () => {
+    const config = parseConfig(testConfigJson());
+    expect(config.accounts[0]?.chains[0]?.tradeMaxFeePerGasWei).toBe(100_000_000_000n);
+    const trading = findAccount(config, "trading");
+    expect(trading?.id).toBe("trading");
+    expect(findAccount(config, "other")).toBeUndefined();
+    expect(trading === undefined ? undefined : findChain(trading, 1)).toBeUndefined();
+  });
+
+  const cases: [string, (config: Json) => void][] = [
+    ["an unknown top-level field", (c) => { c.routers = []; }],
+    ["a missing top-level field", (c) => { delete c.audience; }],
+    ["an unknown account field", (c) => { account(c).budget = "1"; }],
+    ["an unknown chain field (the trading policy's, not built yet)", (c) => { chain(c).listedTokens = []; }],
+    ["a missing chain field", (c) => { delete chain(c).tradeMaxFeePerGasWei; }],
+    ["no callers", (c) => { c.callers = []; }],
+    ["a duplicate caller", (c) => { c.callers = ["a@b.iam.gserviceaccount.com", "a@b.iam.gserviceaccount.com"]; }],
+    ["a caller that is not an email", (c) => { c.callers = ["engine"]; }],
+    ["an audience that is not https", (c) => { c.audience = "http://signer.example"; }],
+    ["no accounts", (c) => { c.accounts = []; }],
+    ["accounts that are not a list", (c) => { c.accounts = {}; }],
+    ["an account that is not an object", (c) => { c.accounts = ["trading"]; }],
+    ["two accounts with one id", (c) => { c.accounts = [account(c), { ...account(c), address: ANVIL_ADDRESS_1 }]; }],
+    ["two accounts with one address", (c) => { c.accounts = [account(c), { ...account(c), id: "other" }]; }],
+    ["an unknown account kind", (c) => { account(c).kind = "safe-app-key"; }],
+    ["an account id with capitals", (c) => { account(c).id = "Trading"; }],
+    ["an address with a bad checksum", (c) => { account(c).address = "0xF39Fd6e51aad88F6F4ce6aB8827279cffFb92266"; }],
+    ["a key version name that is not one", (c) => { account(c).kmsKeyVersion = "projects/x/keys/1"; }],
+    ["no chains", (c) => { account(c).chains = []; }],
+    ["a chain listed twice", (c) => { account(c).chains = [chain(c), chain(c)]; }],
+    ["a chain id that is not an integer", (c) => { chain(c).chainId = "31337"; }],
+    ["a destination listed twice", (c) => { chain(c).destinations = [ANVIL_ADDRESS_1, ANVIL_ADDRESS_1.toLowerCase()]; }],
+    ["the wallet itself as a destination", (c) => { chain(c).destinations = [ANVIL_ADDRESS_0]; }],
+    ["a fee ceiling of zero", (c) => { chain(c).tradeMaxFeePerGasWei = "0"; }],
+    ["a fee ceiling as a number", (c) => { chain(c).tradeMaxFeePerGasWei = 100; }],
+    ["a secret name with a path", (c) => { chain(c).nodeEndpointSecret = "projects/x/secrets/y"; }],
+    ["a Firestore database name that is not one", (c) => { (c.firestore as Json).database = "Default"; }],
+  ];
+  it.each(cases)("refuses %s", (_name, change) => {
+    const config = testConfigJson();
+    change(config);
+    expect(() => parseConfig(config)).toThrow(ConfigError);
+  });
+
+  it("refuses something that is not an object", () => {
+    expect(() => parseConfig([])).toThrow(ConfigError);
+    expect(() => parseConfig(null)).toThrow(/must be a JSON object/);
+  });
+});

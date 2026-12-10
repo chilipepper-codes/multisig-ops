@@ -1,0 +1,142 @@
+// The property of ADR-003 stated as a test ("Tests"; section 6; D26):
+//
+//   With at least one destination, a way out signs whatever the lists, the
+//   quote, the budget and the ledger hold, and with the chain and Firestore
+//   both unreachable. Its only dependencies are the caller check, the
+//   configuration loaded at start, and KMS.
+//
+// Every way out of section 6's first table is tried against every ledger
+// state below, with the chain read failing, with every policy this release
+// knows (including one whose trade rules cannot run at all), at nonces a trade
+// holds and at nonces nobody holds, and with fees above the trade ceiling.
+
+import { parseTransaction, recoverTransactionAddress } from "viem";
+import { describe, expect, it } from "vitest";
+import type { Intent } from "../src/intent.js";
+import {
+  ATTEMPT_INDEX,
+  attemptIndexId,
+  claimFromIntent,
+  CONTENT_INDEX,
+  contentIndexId,
+  encodeClaim,
+  NONCE_CLAIMS,
+  nonceClaimId,
+  WAYS_OUT,
+} from "../src/ledger/records.js";
+import { transactionContentHash } from "../src/intent.js";
+import type { AccountPolicy } from "../src/policy/policy.js";
+import { refuse } from "../src/refusal.js";
+import { CHAIN, CHAIN_WITHOUT_DESTINATION, harness, trade, waysOut, WALLET, type Harness } from "./support/harness.js";
+import { brokenTradePolicy, testPolicy } from "./support/test-policy.js";
+
+const NONCES = [0, 7, 8, 2 ** 40];
+
+/** What the ledger may hold when a way out arrives. */
+const ledgerStates: Record<string, (h: Harness, nonce: number) => void> = {
+  "an empty ledger": () => undefined,
+  "a trade claimed at that nonce and never signed": (h, nonce) => {
+    h.store.put(NONCE_CLAIMS, nonceClaimId(WALLET, CHAIN, nonce), encodeClaim(claimFromIntent(trade({ nonce }), "t")));
+  },
+  "a trade signed at that nonce": (h, nonce) => {
+    h.store.put(
+      NONCE_CLAIMS,
+      nonceClaimId(WALLET, CHAIN, nonce),
+      encodeClaim({ ...claimFromIntent(trade({ nonce }), "t"), signed: { raw: "0x02", hash: `0x${"22".repeat(32)}` } }),
+    );
+  },
+  "a record that cannot be read at that nonce": (h, nonce) => {
+    h.store.put(NONCE_CLAIMS, nonceClaimId(WALLET, CHAIN, nonce), { garbage: "yes" });
+  },
+  "index entries for every way out, at another unconsumed nonce": (h) => {
+    for (const intent of Object.values(waysOut())) {
+      h.store.put(ATTEMPT_INDEX, attemptIndexId(WALLET, CHAIN, intent.attemptId), { nonce: "99" });
+      h.store.put(CONTENT_INDEX, contentIndexId(WALLET, CHAIN, transactionContentHash(intent)), { nonce: "99" });
+    }
+  },
+  "a ledger that cannot be reached": (h) => {
+    h.store.unavailable = true;
+  },
+};
+
+const policies: Record<string, AccountPolicy | undefined> = {
+  "the trading wallet's policy": undefined,
+  "a policy that allows every trade": testPolicy(),
+  "a policy that refuses every trade": testPolicy(refuse("trades-not-built")),
+  "a policy whose trade rules cannot run": brokenTradePolicy,
+};
+
+describe("a way out always signs", () => {
+  for (const [policyName, policy] of Object.entries(policies)) {
+    for (const [stateName, arrange] of Object.entries(ledgerStates)) {
+      it(`under ${policyName}, with ${stateName}, and the chain unreachable`, async () => {
+        for (const nonce of NONCES) {
+          for (const [kind, intent] of Object.entries(waysOut(nonce))) {
+            const h = await harness(policy);
+            h.chain.count = "fails";
+            arrange(h, nonce);
+            const result = await h.service.sign([intent]);
+            expect(result, `${kind} at nonce ${nonce}`).toMatchObject({ result: "signed" });
+            if (result.result !== "signed") continue;
+            const raw = result.transactions[0]?.raw as `0x02${string}`;
+            expect(await recoverTransactionAddress({ serializedTransaction: raw })).toBe(WALLET);
+            const parsed = parseTransaction(raw);
+            expect(parsed).toMatchObject({ nonce, to: intent.to.toLowerCase(), maxFeePerGas: intent.maxFeePerGas });
+            expect(parsed.value ?? 0n).toBe(intent.value);
+            expect(parsed.data ?? "0x").toBe(intent.data);
+            expect(h.chain.reads, "a way out never reads the chain").toBe(0);
+            expect(h.key.signCalls).toBe(1);
+          }
+        }
+      });
+    }
+  }
+
+  it("signs again each time it is asked: it is not held to the ledger", async () => {
+    const h = await harness();
+    const cancel = waysOut(7).cancel as Intent;
+    await h.service.sign([cancel]);
+    await h.service.sign([cancel]);
+    expect(h.key.signCalls).toBe(2);
+  });
+
+  it("is recorded after signing, saying which attempt held the nonce", async () => {
+    const h = await harness(testPolicy());
+    await h.service.sign([trade()]);
+    const result = await h.service.sign([waysOut(7).cancel as Intent]);
+    if (result.result !== "signed") throw new Error("refused");
+    const recorded = h.store.documents.get(`${WAYS_OUT}/${(result.transactions[0]?.hash ?? "").slice(2)}`);
+    expect(recorded?.data).toMatchObject({ kind: "cancel", nonce: "7", nonceHeldByAttempt: "attempt-1" });
+    const free = await h.service.sign([waysOut(20)["token-transfer"] as Intent]);
+    if (free.result !== "signed") throw new Error("refused");
+    expect(h.store.documents.get(`${WAYS_OUT}/${(free.transactions[0]?.hash ?? "").slice(2)}`)?.data).toMatchObject({
+      kind: "token-transfer",
+      nonceHeldByAttempt: null,
+    });
+  });
+
+  it("logs, and still signs, when it cannot be recorded", async () => {
+    const h = await harness();
+    h.store.unavailable = true;
+    expect(await h.service.sign([waysOut(7)["native-transfer"] as Intent])).toMatchObject({ result: "signed" });
+    expect(h.logger.lines.map((line) => line.event)).toContain("way-out-not-recorded");
+  });
+
+  it("is still refused when the key cannot sign it: KMS is its one dependency", async () => {
+    const h = await harness();
+    h.key.mode = "fails";
+    expect(await h.service.sign([waysOut(7).cancel as Intent])).toMatchObject({ rule: "key-unavailable" });
+    h.key.mode = "another-key";
+    expect(await h.service.sign([waysOut(7).cancel as Intent])).toMatchObject({ rule: "signature-not-recoverable" });
+  });
+
+  it("without a destination, leaves only the approval to zero and the cancel; transfers are trades", async () => {
+    const h = await harness();
+    const onChain = (intent: Intent): Intent => ({ ...intent, chainId: CHAIN_WITHOUT_DESTINATION });
+    const outs = waysOut(7);
+    expect(await h.service.sign([onChain(outs["approval-to-zero"] as Intent)])).toMatchObject({ result: "signed" });
+    expect(await h.service.sign([onChain(outs.cancel as Intent)])).toMatchObject({ result: "signed" });
+    expect(await h.service.sign([onChain(outs["native-transfer"] as Intent)])).toMatchObject({ rule: "trades-not-built" });
+    expect(await h.service.sign([onChain(outs["token-transfer"] as Intent)])).toMatchObject({ rule: "trades-not-built" });
+  });
+});
