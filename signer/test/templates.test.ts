@@ -213,6 +213,8 @@ describe("the Aerodrome router template", () => {
     ["another pool factory", "swap-not-readable", aerodromeSwap({ routes: [{ ...route, factory: ROUTER }] })],
     ["routes that do not follow on (a second swap hidden behind the first)", "swap-not-readable", aerodromeSwap({ routes: [route, { from: WETH, to: MEME }] })],
     ["a route back through a token", "swap-not-readable", aerodromeSwap({ routes: [route, { from: AERO_TOKEN, to: USDC }] })],
+    ["a route from the zero address (read as ether, it could only revert)", "swap-not-readable", aerodromeSwap({ routes: [{ from: NATIVE, to: AERO_TOKEN }] })],
+    ["a route to the zero address", "swap-not-readable", aerodromeSwap({ routes: [{ from: USDC, to: NATIVE }] })],
   ];
   it.each(cases)("refuses %s (%s)", (_name, rule, data, value = 0n) => {
     expect(readAero(data, value)).toMatchObject({ result: "refused", rule });

@@ -261,8 +261,8 @@ describe("a reserve asset that is also listed", () => {
   };
   const classify = (caller: FakeChainCaller, intent: Intent, chain: ChainConfig = withDai) =>
     new TradingWalletPolicy(caller, () => NOW).classifyTrades([intent], account, chain);
-  /** 0.1 WETH sells for 299.07 USDC in the fake pair. */
-  const TENTH_ETHER_DOLLARS = 299_070_182n;
+  /** 0.1 WETH at the fake pair's price for a thousandth of an ether (2,990.997 USDC an ether). */
+  const TENTH_ETHER_DOLLARS = 299_099_700n;
 
   it("listed-and-reserve ether in, an unlisted token out: a buy, debited its dollar value through its pool", async () => {
     const h = await harness();
@@ -374,10 +374,10 @@ describe("an unlisted token bought with a reserve asset", () => {
 
   it("values the native coin through ether's listed pool", async () => {
     const h = await harness();
-    // 0.1 ether sells for 299.07 USDC in the fake pair.
+    // 0.1 ether at the fake pair's price for a thousandth of an ether.
     const data = execute("0x10", [v4Input({ currency0: NATIVE, currency1: MEME, zeroForOne: true, amountIn: ETHER / 10n, amountOutMinimum: 1n })]);
     expect(await sign(h, [swap(data, { value: ETHER / 10n })])).toMatchObject({ result: "signed" });
-    expect(debits(h)[0]?.microDollars).toBe(299_070_182n);
+    expect(debits(h)[0]?.microDollars).toBe(299_099_700n);
   });
 
   it("is debited while the ledger can commit it with the claim; refused when it cannot", async () => {

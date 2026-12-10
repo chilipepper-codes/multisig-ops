@@ -237,9 +237,13 @@ Where ADR-003 is silent, the more conservative reading was taken.
     one, and the other is then a plain reserve asset.
 20. **A buy is a reserve asset in**, whatever comes out: it is debited, and
     never read as a sale for a reserve asset.
-21. **Ether is valued at its sale quote** through the configured pool, which
-    understates it by the pool's fee and impact; a stablecoin at par, rounded
-    up to the micro-dollar, its decimals checked on chain.
+21. **Ether is valued at the price of a small amount** through the
+    configured pool: the pool's quote for a thousandth of an ether, applied
+    in proportion and rounded up. A large buy therefore counts in full; its
+    own sale quote would count it for less, and never for more than the
+    pool's stablecoin side. The price is below the pool's mid price by the
+    pool's fee. A stablecoin is valued at par, rounded up to the
+    micro-dollar, its decimals checked on chain.
 22. **The debit stays** once the claim's commit holds it, even if the key
     then fails; the same intent completes the claim without a second debit,
     and a replacement is not debited.

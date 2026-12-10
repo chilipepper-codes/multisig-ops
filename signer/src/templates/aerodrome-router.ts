@@ -14,10 +14,11 @@
 // to, deadline), with `to` the wallet, no native coin sent, one to three
 // routes that follow on from each other (each route's `to` is the next one's
 // `from`: the router does not check this itself, it sends each hop's output
-// to the next route's pool), every route naming the configured pool factory,
-// and no token twice. The router transfers the amount in from the wallet to
-// the first pool, swaps along the routes, and reverts if the amount it
-// computed for the last route is below amountOutMin.
+// to the next route's pool), none through the zero address, every route
+// naming the configured pool factory, and no token twice. The router
+// transfers the amount in from the wallet to the first pool, swaps along the
+// routes, and reverts if the amount it computed for the last route is below
+// amountOutMin.
 //
 // Not read yet (left for later): the native-coin variants
 // (swapExactETHForTokens, swapExactTokensForETH) and the fee-on-transfer
@@ -28,7 +29,7 @@
 
 import { getAddress, toFunctionSelector, type Address } from "viem";
 import { refuse, type Refusal } from "../refusal.js";
-import type { RouterConfig } from "../trade-config.js";
+import { NATIVE, type RouterConfig } from "../trade-config.js";
 import { decodeCanonical } from "./strict-abi.js";
 import type { RouterCall, SwapReading } from "./swap-reading.js";
 
@@ -81,6 +82,8 @@ export function readAerodromeRouter(
     }
     tokens.push(getAddress(route.to));
   }
+  // No Aerodrome pool holds the zero address: such a swap can only revert, after the policy has read it as ether.
+  if (tokens.includes(NATIVE)) return refuse("swap-not-readable", "The routes hold no native coin.");
   if (new Set(tokens).size !== tokens.length) return refuse("swap-not-readable", "A token appears twice on the routes.");
 
   return {

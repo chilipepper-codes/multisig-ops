@@ -78,8 +78,26 @@ describe("the dollar value of a reserve asset", () => {
 
   it("values ether, native or wrapped, through ether's listed pool", async () => {
     const chain = new FakeChainCaller();
-    expect(await microDollarsOf(chain, 31337, trade, reserve(WETH), 10n ** 18n)).toBe(2_988_020_943n);
-    expect(await microDollarsOf(chain, 31337, trade, reserve(NATIVE), 10n ** 18n)).toBe(2_988_020_943n);
+    expect(await microDollarsOf(chain, 31337, trade, reserve(WETH), 10n ** 18n)).toBe(2_990_997_000n);
+    expect(await microDollarsOf(chain, 31337, trade, reserve(NATIVE), 10n ** 18n)).toBe(2_990_997_000n);
+  });
+
+  it("values a large amount of ether at the price of a small one, not at what the pool would pay for it", async () => {
+    // The fake pair holds 1,000 WETH and 3,000,000 USDC. Selling 500 WETH into it would give
+    // under a million dollars, and no amount could ever give more than the pair's 3,000,000.
+    const chain = new FakeChainCaller();
+    const half = 500n * 10n ** 18n;
+    expect(v2AmountOut(half, 1_000n * 10n ** 18n, 3_000_000n * 10n ** 6n)).toBeLessThan(1_000_000n * 10n ** 6n);
+    expect(await microDollarsOf(chain, 31337, trade, reserve(WETH), half)).toBe(1_495_498_500_000n);
+    expect(await microDollarsOf(chain, 31337, trade, reserve(WETH), 2_000n * 10n ** 18n)).toBe(5_981_994_000_000n);
+    // An amount below the reference is valued in proportion, rounded up.
+    expect(await microDollarsOf(chain, 31337, trade, reserve(WETH), 1n)).toBe(1n);
+  });
+
+  it("refuses when ether's pool pays nothing for the reference amount", async () => {
+    const chain = new FakeChainCaller();
+    chain.reserves = [1n, 1_000n * 10n ** 18n];
+    await expect(microDollarsOf(chain, 31337, trade, reserve(WETH), 10n ** 18n)).rejects.toThrow(/pays nothing/);
   });
 
   it("refuses when nothing prices ether, or the stablecoin's decimals are not the configuration's", async () => {
