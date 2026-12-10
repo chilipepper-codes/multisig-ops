@@ -1205,7 +1205,9 @@ session notes):
   directly, without the service (ADR-002 D26). This wallet's key is the
   one key with a seed: it is made in the owner's browser at creation,
   shown once to be written down, and imported into the HSM, so the wallet
-  outlives the cloud account (owner, 2026-11-26 and 2026-11-27). Its EVM-side checks of the first draft (an allowlist, caps, a
+  outlives the cloud account (owner, 2026-11-26 and 2026-11-27). How the signer is built, and what that added to these rules
+  on 2026-12-10 (the refusal of a token against a token, the stuck-transaction rule, the wallet created in the app and what that
+  accepts), is ADR-003 and ADR-002 D26's amendment. Its EVM-side checks of the first draft (an allowlist, caps, a
   price check) duplicated Roles, the registry's limits and the guard's
   checks and are dropped: on EVM the chain is the policy. What it keeps,
   because nothing else can do it: **never send twice**, one nonce per

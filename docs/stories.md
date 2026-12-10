@@ -424,4 +424,11 @@ row.
     coercion, takes all of it. The wallet has a seed, shown to me once
     when I create it and never again, so I can restore it in any wallet
     if the cloud account is lost; a trojan in my browser at that moment
-    takes the wallet. I fund it only with what I am trading.
+    takes the wallet, and so does a compromised app, since the app serves
+    the page that makes the seed (accepted, 2026-12-10: it is the trust a
+    browser wallet without a hardware key asks). A listed token is checked
+    against its pool's live price, which whoever controls the engine can
+    push first. A token is not swapped straight for another token: it goes
+    through a stablecoin or ETH. A stuck transaction is retried with
+    higher fees up to a ceiling, then shown to me with a cancel (ADR-003).
+    I fund it only with what I am trading.

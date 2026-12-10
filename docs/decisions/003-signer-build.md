@@ -1,9 +1,9 @@
 # ADR-003: How the signer is built (phase 2)
 
-**Status:** proposed, 2026-12-04. Draft for the owner's read; nothing is built
-until it is agreed. It takes the four build choices discussed with the owner
-that day and turns ADR-001's signer and ADR-002 D22 and D26 into something
-an agent can build. Security-critical: all of it.
+**Status:** proposed 2026-12-04; its choices settled with the owner on
+2026-12-10 (the summary lists them), and waiting for the owner's read of
+this record before it merges. It turns ADR-001's signer and ADR-002 D22 and
+D26 into something an agent can build. Security-critical: all of it.
 
 What the signer must sign and refuse is already decided (ADR-001, "The signer
 service"; ADR-002 D22 and D26; story 27). This record decides how it is
@@ -32,9 +32,12 @@ built, and nothing in it changes those rules.
      machine. No CI identity exists in that project (owner).
 - **Three pull requests**, each read by the owner before any merge
   ("Slices" below).
-- **Open with the owner**, each marked where it stands: the way out
-  standing outside the never-send-twice rules (section 5); the two refusals
-  of token-to-token swaps (section 6).
+- **Settled with the owner on 2026-12-10**, each marked where it stands:
+  the language, the templates, where the wallet is created, the live-price
+  residual, the approval with every slice, the two refusals of
+  token-to-token swaps, and the stuck-transaction rule. One reading is put
+  to the owner in section 5: that a way out is signed even when the ledger
+  cannot be reached.
 
 ## Context: the problems
 
@@ -148,11 +151,48 @@ from the key's public key and kept in the configuration check at startup.
 
 ### 5. Never send twice: the ledger
 
+**The rule in one line** (the owner's wording, 2026-12-10): never the same
+transaction at two nonces. One intent has one nonce. At that nonce the
+signer signs the same intent again with higher fees, a cancel, or a way
+out, and nothing else.
+
+**A stuck transaction is retried, then shown** (owner, 2026-12-10). A
+wallet's transactions land in nonce order, so one stuck transaction holds
+back everything after it, and the only way past is another transaction at
+the same nonce.
+
+- The engine raises the fees of a stuck transaction by itself, at the same
+  nonce, in steps, up to a ceiling. This holds for a TWAP's slices and for
+  a swap placed by hand.
+- At the ceiling the order pauses and the app says so, with a cancel
+  button. The cancel is a transfer of nothing to the wallet itself at that
+  nonce with higher fees: a way out, always signed.
+- The signer holds the ceiling too, per chain, in its configuration: a
+  trade whose fees exceed it is refused, so a compromised app cannot burn
+  the wallet's gas through the retries. The ceiling does not apply to a way
+  out, which must sign whatever the chain's fees are. (The signer's own
+  ceiling is the reviewer's addition to the owner's rule.)
+
+**The chain counts the nonces, not the ledger.** The engine picks each
+nonce from the chain. The ledger is not a counter: it only records which
+intent the signer signed at which nonce, to refuse a second trade at one
+nonce and one trade at two. So the signer cannot be "behind" in a way that
+matters. When the chain's nonce has moved past a record, by a transaction
+of ours or not (the break-glass script, or the seed used in another
+wallet), that nonce is consumed. An attempt of ours that was not the one
+mined is dropped, its order pauses and says why (ADR-014), and what the
+owner resumes is a new attempt at a new nonce, which the signer signs
+because the old nonce is consumed. To tell, the signer reads the account's
+nonce from the chain; if it cannot, it refuses that trade and nothing else.
+
 **These rules bind trades, not the way out.** D26 puts "no rule can strand
-the wallet's funds" above everything else, so the order is: a way out
-(section 6) is recognised first and signed without consulting the ledger,
-the chain or Firestore. Signing a way out twice only moves more of the
-wallet to the owner's own listed address. The rules below apply to
+the wallet's funds" above everything else, and says a way out needs no
+chain read. So a way out (section 6) is recognised first and signed without
+consulting the ledger, the chain or Firestore: it signs when Firestore is
+unreachable, and at a nonce a stuck trade holds, which it then replaces.
+Signing a way out twice only moves more of the wallet to the owner's own
+listed address. (That the ledger, too, is left out is the reviewer's
+reading of D26, put to the owner on 2026-12-10.) The rules below apply to
 approvals and swaps.
 
 One Firestore document per (account, chain, nonce), created with the
@@ -168,8 +208,7 @@ A bundle's documents are created in one commit, all or none.
   approval again.
 - **A different trade at a nonce already claimed** is refused.
 - **A trade already signed at one nonce is not signed at another** while the
-  first nonce is unconsumed on chain. The signer reads the account's nonce
-  from the chain to tell; if it cannot read it, it refuses that trade.
+  first nonce is unconsumed on chain (above).
 - **A bundle that lands in part** (the approval in, the swap not) leaves an
   approval for one swap's exact amount to a listed router. Setting it back
   to zero is a way out and always signs.
@@ -231,8 +270,13 @@ start, and KMS.
   - *An unlisted token sold* for a reserve asset: passes on the app's
     minimum, which must be above zero.
   - *An unlisted token swapped for another unlisted token*: refused, since
-    what is spent cannot be valued. It goes through a reserve asset. (A
-    choice of this record.)
+    what is spent cannot be valued. It goes through a reserve asset.
+
+  Both refusals of a token against a token are kept (owner, 2026-12-10).
+  The cost is two swaps where one would do. For a public release the app
+  is to offer a token-to-token swap and cut it into two legs through a
+  stablecoin or ether itself (portfolio-tools' roadmap); the signer's rule
+  does not change for it.
 - **Anything else** is refused: "not a transaction this wallet signs".
 
 **A check that cannot run refuses that trade and nothing else** (D26). If
@@ -335,7 +379,8 @@ One file per instance in this repository, validated at startup; the service
 refuses to start on an unknown field or a wallet address that does not match
 the key. Per chain: the routers with their template, the destinations, the
 listed tokens (token, pool, pool kind, tolerance), the reserve assets, the
-budget and its window, and the name of the secret holding the node endpoint.
+budget and its window, the fee ceiling for trades, and the name of the
+secret holding the node endpoint.
 Changing it is a deploy by the owner.
 
 ### 10. Two instances, and who deploys each
@@ -468,10 +513,5 @@ read.
   explicit and the owner accepted on 2026-12-10: a listed token's check is
   against the pool's live price (section 6), and a compromised app at the
   moment the wallet is created takes it (section 8).
-- **Once agreed, the same pull request amends ADR-001's signer paragraph and
-  story 27** with what this record adds to the rules: the refusal of an
-  unlisted token against another, and of a listed token against anything but
-  its pool's other asset; the cancel at any nonce; the way out standing
-  outside the never-send-twice rules; the rolling window; and whichever
-  option the owner takes in section 6; and the residual of creating the
-  wallet in the app (section 8).
+- ADR-001's signer paragraph, ADR-002 D26 and story 27 are amended in the
+  same pull request with what this record adds to the rules.

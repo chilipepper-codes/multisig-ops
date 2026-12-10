@@ -783,6 +783,25 @@ which a genuine trade is refused are in portfolio-tools'
     own fee.
 - The key is a separate KMS key in the signer's own cloud project, so that
   project and the live signer exist from this phase, not from go-live.
+- **Amended 2026-12-10, with the signer's build (ADR-003).**
+  - A swap of an unlisted token for another unlisted token is refused, and
+    so is a listed token against anything but its listed pool's other
+    asset: neither can be valued or priced. Such a trade goes through a
+    stablecoin or ether, in two swaps.
+  - The listed token's quote is the pool's live price, not an average, so
+    whoever controls the engine can push the pool first. Accepted for
+    phase 2; the short-average check comes with the first v3-style pool
+    listed.
+  - Never send twice means never the same transaction at two nonces. A
+    stuck transaction has its fees raised at the same nonce up to a
+    ceiling, which the signer holds too for trades; then the order pauses
+    and the owner may cancel. A way out stands outside these rules and
+    the ledger, and a cancel is signed at any nonce.
+  - The budget is debited once per attempt, on a rolling window.
+  - The wallet is created in the app, as a browser wallet without a
+    hardware key would be: a compromised app at the moment of creation
+    takes the wallet. Accepted, with a public release in mind; whoever
+    wants more uses the Safe.
 - **The wallet has a seed the owner holds** (the owner's idea,
   2026-11-26: a seed to write down, as most wallets give; the mechanics
   are the reviewer's, accepted by the owner 2026-11-27).
