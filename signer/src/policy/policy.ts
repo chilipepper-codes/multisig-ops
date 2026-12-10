@@ -9,16 +9,19 @@
 // Everything that is not a way out is a trade, which the policy allows or
 // refuses with a rule's name and a sentence for the owner. The trading
 // wallet's trade rules (approvals, router templates, the quote, the budget)
-// are the next slice; this release refuses every trade (trading-wallet.ts).
+// are in trading-wallet.ts.
 
 import type { AccountConfig, ChainConfig } from "../config.js";
 import type { Intent } from "../intent.js";
 import type { Refusal } from "../refusal.js";
+import type { BudgetDebit } from "../rules/budget.js";
 
 export type WayOutKind = "native-transfer" | "token-transfer" | "approval-to-zero" | "cancel";
 
 export interface TradesAllowed {
   readonly result: "allowed";
+  /** A buy of an unlisted token: what it charges to the budget, debited with the claim. */
+  readonly budgetDebit?: BudgetDebit;
 }
 
 export interface AccountPolicy {

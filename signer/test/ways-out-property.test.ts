@@ -1,12 +1,17 @@
 // The property of ADR-003 stated as a test ("Tests"; section 6; D26):
 //
-//   With at least one destination, a way out signs whatever the lists, the
-//   quote, the budget and the ledger hold, and with the chain and Firestore
-//   both unreachable. Its only dependencies are the caller check, the
-//   configuration loaded at start, and KMS.
+//   With at least one destination, and within its fee bound, a way out signs
+//   whatever the lists, the quote, the budget and the ledger hold, and with
+//   the chain and Firestore both unreachable. Its only dependencies are the
+//   caller check, the configuration loaded at start, and KMS.
+//
+// The fee bound is a way out's own (section 5; owner, 2026-12-10): a fixed
+// number per chain in the configuration. Past it a way out is refused, still
+// without the ledger, the chain or a price.
 //
 // Every way out of section 6's first table is tried against every ledger
-// state below, with the chain read failing, with every policy this release
+// state below (a spent budget included), with the chain's reads failing (the
+// nonce and every call the quote makes), with every policy this release
 // knows (including one whose trade rules cannot run at all), at nonces a trade
 // holds and at nonces nobody holds, and with fees above the trade ceiling.
 
@@ -25,10 +30,24 @@ import {
   WAYS_OUT,
 } from "../src/ledger/records.js";
 import { WAY_OUT_RECORD_BUDGET_MS } from "../src/ledger/way-out-record.js";
+import { BUDGETS, budgetId, encodeBudget } from "../src/ledger/budget-record.js";
 import { transactionContentHash } from "../src/intent.js";
 import type { AccountPolicy } from "../src/policy/policy.js";
 import { refuse } from "../src/refusal.js";
-import { CHAIN, CHAIN_WITHOUT_DESTINATION, harness, trade, waysOut, WALLET, type Harness } from "./support/harness.js";
+import {
+  CHAIN,
+  CHAIN_WITHOUT_DESTINATION,
+  FEE_CEILING,
+  harness,
+  NOW,
+  trade,
+  TRADE_GAS_CAP,
+  WAY_OUT_FEE_CEILING,
+  WAY_OUT_GAS_CAP,
+  waysOut,
+  WALLET,
+  type Harness,
+} from "./support/harness.js";
 import { brokenTradePolicy, testPolicy } from "./support/test-policy.js";
 
 const NONCES = [0, 7, 8, 2 ** 40];
@@ -55,6 +74,12 @@ const ledgerStates: Record<string, (h: Harness, nonce: number) => void> = {
       h.store.put(CONTENT_INDEX, contentIndexId(WALLET, CHAIN, transactionContentHash(intent)), { nonce: "99" });
     }
   },
+  "a budget spent to its last micro-dollar": (h) => {
+    h.store.put(BUDGETS, budgetId(WALLET, CHAIN), encodeBudget([{ attemptId: "spent", at: NOW.toISOString(), microDollars: 10n ** 15n }]));
+  },
+  "a budget record that cannot be read": (h) => {
+    h.store.put(BUDGETS, budgetId(WALLET, CHAIN), { debits: "not json" });
+  },
   "a ledger that cannot be reached": (h) => {
     h.store.unavailable = true;
   },
@@ -63,7 +88,7 @@ const ledgerStates: Record<string, (h: Harness, nonce: number) => void> = {
 const policies: Record<string, AccountPolicy | undefined> = {
   "the trading wallet's policy": undefined,
   "a policy that allows every trade": testPolicy(),
-  "a policy that refuses every trade": testPolicy(refuse("trades-not-built")),
+  "a policy that refuses every trade": testPolicy(refuse("not-a-wallet-transaction")),
   "a policy whose trade rules cannot run": brokenTradePolicy,
 };
 
@@ -75,6 +100,7 @@ describe("a way out always signs", () => {
           for (const [kind, intent] of Object.entries(waysOut(nonce))) {
             const h = await harness(policy);
             h.chain.count = "fails";
+            h.caller.fails = true;
             arrange(h, nonce);
             const result = await h.service.sign([intent]);
             expect(result, `${kind} at nonce ${nonce}`).toMatchObject({ result: "signed" });
@@ -86,12 +112,49 @@ describe("a way out always signs", () => {
             expect(parsed.value ?? 0n).toBe(intent.value);
             expect(parsed.data ?? "0x").toBe(intent.data);
             expect(h.chain.reads, "a way out never reads the chain").toBe(0);
+            expect(h.caller.calls, "a way out never asks for a quote").toBe(0);
             expect(h.key.signCalls).toBe(1);
           }
         }
       });
     }
   }
+
+  it("signs at its bound exactly, above the trade's ceiling and gas cap, with the ledger and the chain down", async () => {
+    expect(WAY_OUT_FEE_CEILING).toBeGreaterThan(FEE_CEILING);
+    for (const intent of Object.values(waysOut(7))) {
+      const h = await harness();
+      h.chain.count = "fails";
+      h.store.unavailable = true;
+      const atBound = { ...intent, maxFeePerGas: WAY_OUT_FEE_CEILING, gas: WAY_OUT_GAS_CAP };
+      expect(WAY_OUT_GAS_CAP).toBeLessThan(TRADE_GAS_CAP); // the gas bound is the way out's own, not the trade's
+      expect(await h.service.sign([atBound]), intent.attemptId).toMatchObject({ result: "signed" });
+    }
+  });
+
+  it("is refused past its fee bound, by fee or by gas, without reading the ledger or the chain", async () => {
+    for (const intent of Object.values(waysOut(7))) {
+      for (const past of [
+        { maxFeePerGas: WAY_OUT_FEE_CEILING + 1n },
+        { gas: WAY_OUT_GAS_CAP + 1n },
+      ]) {
+        const h = await harness();
+        h.chain.count = "fails";
+        let ledgerReads = 0;
+        h.store.get = () => {
+          ledgerReads += 1;
+          return Promise.resolve(undefined);
+        };
+        const result = await h.service.sign([{ ...intent, ...past }]);
+        expect(result, intent.attemptId).toMatchObject({ result: "refused", rule: "way-out-fee-bound" });
+        expect((result as { reason: string }).reason).toMatch(/break-glass/);
+        expect((result as { reason: string }).reason).toMatch(/seed/);
+        expect(h.key.signCalls).toBe(0);
+        expect(h.chain.reads).toBe(0);
+        expect(ledgerReads).toBe(0);
+      }
+    }
+  });
 
   it("signs again each time it is asked: it is not held to the ledger", async () => {
     const h = await harness();
@@ -163,7 +226,7 @@ describe("a way out always signs", () => {
     const outs = waysOut(7);
     expect(await h.service.sign([onChain(outs["approval-to-zero"] as Intent)])).toMatchObject({ result: "signed" });
     expect(await h.service.sign([onChain(outs.cancel as Intent)])).toMatchObject({ result: "signed" });
-    expect(await h.service.sign([onChain(outs["native-transfer"] as Intent)])).toMatchObject({ rule: "trades-not-built" });
-    expect(await h.service.sign([onChain(outs["token-transfer"] as Intent)])).toMatchObject({ rule: "trades-not-built" });
+    expect(await h.service.sign([onChain(outs["native-transfer"] as Intent)])).toMatchObject({ rule: "not-a-wallet-transaction" });
+    expect(await h.service.sign([onChain(outs["token-transfer"] as Intent)])).toMatchObject({ rule: "not-a-wallet-transaction" });
   });
 });

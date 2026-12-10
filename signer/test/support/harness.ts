@@ -9,12 +9,80 @@ import type { AccountPolicy } from "../../src/policy/policy.js";
 import type { SignerService } from "../../src/service.js";
 import { start } from "../../src/start.js";
 import { ANVIL_KEY_0, ANVIL_KEY_2 } from "./anvil.js";
-import { FakeChain, fakeCallers, ENGINE } from "./fakes.js";
+import { FakeChain, FakeChainCaller, fakeCallers, ENGINE } from "./fakes.js";
 import { FakeKey } from "./fake-key.js";
-import { CHAIN, CHAIN_WITHOUT_DESTINATION, DESTINATION, FEE_CEILING, WALLET } from "./intents.js";
+import {
+  AERO_FACTORY,
+  AERO_POOL,
+  AERO_ROUTER,
+  AERO_TOKEN,
+  BUDGET_DOLLARS,
+  BUDGET_WINDOW_SECONDS,
+  CHAIN,
+  CHAIN_WITHOUT_DESTINATION,
+  DESTINATION,
+  FEE_CEILING,
+  HOOKED,
+  NATIVE,
+  NOW,
+  PERMIT2,
+  ROUTER,
+  TRADE_GAS_CAP,
+  USDC,
+  V4_HOOKS,
+  V4_QUOTER,
+  WALLET,
+  WAY_OUT_FEE_CEILING,
+  WAY_OUT_GAS_CAP,
+  WETH,
+  WETH_USDC_PAIR,
+} from "./intents.js";
 import { MemoryStore } from "./memory-store.js";
 
 export * from "./intents.js";
+
+const FEE_BOUNDS = {
+  tradeMaxFeePerGasWei: FEE_CEILING.toString(),
+  tradeMaxGas: TRADE_GAS_CAP.toString(),
+  wayOutMaxFeePerGasWei: WAY_OUT_FEE_CEILING.toString(),
+  wayOutMaxGas: WAY_OUT_GAS_CAP.toString(),
+};
+
+/** Chain 31337's trading configuration: both templates, three listed tokens, three reserve assets. */
+export function tradeConfigJson(): Record<string, unknown> {
+  return {
+    routers: [
+      { template: "universal-router-2.1.2", address: ROUTER, permit2: PERMIT2 },
+      { template: "aerodrome-router", address: AERO_ROUTER, poolFactory: AERO_FACTORY },
+    ],
+    reserveAssets: [
+      { token: USDC, kind: "dollar-stablecoin", decimals: 6 },
+      { token: WETH, kind: "ether", decimals: 18 },
+      { token: NATIVE, kind: "ether", decimals: 18 },
+    ],
+    listedTokens: [
+      { token: WETH, otherAsset: USDC, pool: { kind: "uniswap-v2", pair: WETH_USDC_PAIR }, toleranceBps: 100 },
+      {
+        token: HOOKED,
+        otherAsset: NATIVE,
+        pool: { kind: "uniswap-v4", quoter: V4_QUOTER, fee: 3000, tickSpacing: 60, hooks: V4_HOOKS },
+        toleranceBps: 200,
+      },
+      { token: AERO_TOKEN, otherAsset: USDC, pool: { kind: "aerodrome-v2", pool: AERO_POOL }, toleranceBps: 50 },
+    ],
+    etherPricedBy: WETH,
+    budget: { dollars: BUDGET_DOLLARS.toString(), windowSeconds: BUDGET_WINDOW_SECONDS },
+  };
+}
+
+/** A chain with nothing to trade: no router, no list, no reserve asset. */
+const NO_TRADING = {
+  routers: [],
+  reserveAssets: [],
+  listedTokens: [],
+  etherPricedBy: null,
+  budget: { dollars: "0", windowSeconds: 3600 },
+};
 
 export function testConfigJson(): Record<string, unknown> {
   return {
@@ -34,14 +102,16 @@ export function testConfigJson(): Record<string, unknown> {
             chainId: CHAIN,
             name: "anvil",
             destinations: [DESTINATION],
-            tradeMaxFeePerGasWei: FEE_CEILING.toString(),
+            ...FEE_BOUNDS,
+            ...tradeConfigJson(),
             nodeEndpointSecret: "signer-node-anvil",
           },
           {
             chainId: CHAIN_WITHOUT_DESTINATION,
             name: "base",
             destinations: [],
-            tradeMaxFeePerGasWei: FEE_CEILING.toString(),
+            ...FEE_BOUNDS,
+            ...NO_TRADING,
             nodeEndpointSecret: "signer-node-base",
           },
         ],
@@ -67,6 +137,8 @@ export interface Harness {
   readonly key: FakeKey;
   readonly store: MemoryStore;
   readonly chain: FakeChain;
+  /** The quote's reads; a fresh one answers the configured pools (fakes.ts). */
+  readonly caller: FakeChainCaller;
   readonly logger: RecordingLogger;
   readonly server: Server;
 }
@@ -75,17 +147,19 @@ export async function harness(policy?: AccountPolicy): Promise<Harness> {
   const key = new FakeKey(ANVIL_KEY_0, ANVIL_KEY_2);
   const store = new MemoryStore();
   const chain = new FakeChain();
+  const caller = new FakeChainCaller();
   const logger = new RecordingLogger();
   const { service, server } = await start({
     config: TEST_CONFIG,
     keyFor: () => key,
     ledgerStore: store,
     chainNonces: chain,
+    chainCaller: caller,
     callers: fakeCallers,
     logger,
     ...(policy === undefined ? {} : { policyFor: () => policy }),
-    now: () => new Date("2026-12-10T12:00:00Z"),
+    now: () => NOW,
   });
-  return { service, key, store, chain, logger, server };
+  return { service, key, store, chain, caller, logger, server };
 }
 

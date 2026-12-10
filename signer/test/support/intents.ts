@@ -10,8 +10,39 @@ export const DESTINATION = ANVIL_ADDRESS_1;
 export const CHAIN = 31337;
 export const CHAIN_WITHOUT_DESTINATION = 8453;
 export const FEE_CEILING = 100_000_000_000n; // 100 gwei
+export const TRADE_GAS_CAP = 1_000_000n;
+export const WAY_OUT_FEE_CEILING = 1_000_000_000_000n; // 1,000 gwei
+export const WAY_OUT_GAS_CAP = 200_000n;
 export const ROUTER: Address = getAddress("0x00000000000000000000000000000000000000aa");
 export const TOKEN: Address = getAddress("0x00000000000000000000000000000000000000bb");
+
+// The trading configuration of chain 31337 (harness.ts): made-up addresses,
+// answered by FakeChainCaller (fakes.ts).
+export const PERMIT2: Address = getAddress("0x00000000000000000000000000000000000000a2");
+export const AERO_ROUTER: Address = getAddress("0x00000000000000000000000000000000000000ae");
+export const AERO_FACTORY: Address = getAddress("0x00000000000000000000000000000000000000af");
+export const USDC: Address = getAddress("0x0000000000000000000000000000000000000c00");
+export const WETH: Address = getAddress("0x0000000000000000000000000000000000000e00");
+export const NATIVE: Address = "0x0000000000000000000000000000000000000000";
+/** Listed against WETH in a Uniswap v2 pair. */
+export const WETH_USDC_PAIR: Address = getAddress("0x0000000000000000000000000000000000000d01");
+/** A token listed against the native coin in a Uniswap v4 pool. */
+export const HOOKED: Address = getAddress("0x0000000000000000000000000000000000000f01");
+export const V4_QUOTER: Address = getAddress("0x0000000000000000000000000000000000000d04");
+export const V4_HOOKS: Address = getAddress("0x0000000000000000000000000000000000000d05");
+/** A token listed against USDC in an Aerodrome pool. */
+export const AERO_TOKEN: Address = getAddress("0x0000000000000000000000000000000000000f02");
+export const AERO_POOL: Address = getAddress("0x0000000000000000000000000000000000000d02");
+/** A second dollar stablecoin, eighteen decimals: a reserve asset on no list, in the tests that configure it. */
+export const DAI: Address = getAddress("0x0000000000000000000000000000000000000c01");
+/** Tokens on no list. */
+export const MEME: Address = getAddress("0x0000000000000000000000000000000000000f0a");
+export const OTHER_MEME: Address = getAddress("0x0000000000000000000000000000000000000f0b");
+export const BUDGET_DOLLARS = 1_000n;
+export const BUDGET_WINDOW_SECONDS = 86_400;
+/** The harness's clock: 2026-12-10T12:00:00Z. */
+export const NOW = new Date("2026-12-10T12:00:00Z");
+export const NOW_SECONDS = BigInt(NOW.getTime() / 1000);
 
 /** A trade intent (to a router, with calldata), with any field overridden. */
 export function trade(overrides: Partial<Intent> = {}): Intent {

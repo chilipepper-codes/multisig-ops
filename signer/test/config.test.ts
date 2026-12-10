@@ -20,7 +20,7 @@ describe("the example configuration of a test instance", () => {
   it("holds no secret: only the names of secrets", () => {
     const text = JSON.stringify(example);
     expect(text).not.toMatch(/https:\/\/(?!signer-test\.example\.run\.app)/);
-    expect(text).not.toMatch(/key=|apikey|token/i);
+    expect(text).not.toMatch(/key=|apikey|[?&]token=|bearer/i);
   });
 });
 
@@ -28,6 +28,9 @@ describe("parseConfig", () => {
   it("reads the test configuration, with its amounts as integers", () => {
     const config = parseConfig(testConfigJson());
     expect(config.accounts[0]?.chains[0]?.tradeMaxFeePerGasWei).toBe(100_000_000_000n);
+    expect(config.accounts[0]?.chains[0]?.tradeMaxGas).toBe(1_000_000n);
+    expect(config.accounts[0]?.chains[0]?.wayOutMaxFeePerGasWei).toBe(1_000_000_000_000n);
+    expect(config.accounts[0]?.chains[0]?.wayOutMaxGas).toBe(200_000n);
     const trading = findAccount(config, "trading");
     expect(trading?.id).toBe("trading");
     expect(findAccount(config, "other")).toBeUndefined();
@@ -38,7 +41,8 @@ describe("parseConfig", () => {
     ["an unknown top-level field", (c) => { c.routers = []; }],
     ["a missing top-level field", (c) => { delete c.audience; }],
     ["an unknown account field", (c) => { account(c).budget = "1"; }],
-    ["an unknown chain field (the trading policy's, not built yet)", (c) => { chain(c).listedTokens = []; }],
+    ["an unknown chain field", (c) => { chain(c).pools = []; }],
+    ["a missing trading field", (c) => { delete chain(c).budget; }],
     ["a missing chain field", (c) => { delete chain(c).tradeMaxFeePerGasWei; }],
     ["no callers", (c) => { c.callers = []; }],
     ["a duplicate caller", (c) => { c.callers = ["a@b.iam.gserviceaccount.com", "a@b.iam.gserviceaccount.com"]; }],
@@ -60,6 +64,14 @@ describe("parseConfig", () => {
     ["the wallet itself as a destination", (c) => { chain(c).destinations = [ANVIL_ADDRESS_0]; }],
     ["a fee ceiling of zero", (c) => { chain(c).tradeMaxFeePerGasWei = "0"; }],
     ["a fee ceiling as a number", (c) => { chain(c).tradeMaxFeePerGasWei = 100; }],
+    ["no gas cap for trades", (c) => { delete chain(c).tradeMaxGas; }],
+    ["a gas cap for trades below a plain transfer", (c) => { chain(c).tradeMaxGas = "20999"; }],
+    ["no fee ceiling for ways out", (c) => { delete chain(c).wayOutMaxFeePerGasWei; }],
+    ["no gas cap for ways out", (c) => { delete chain(c).wayOutMaxGas; }],
+    ["a gas cap for ways out below a plain transfer", (c) => { chain(c).wayOutMaxGas = "20000"; }],
+    ["a gas cap above 64 bits", (c) => { chain(c).wayOutMaxGas = (2n ** 64n).toString(); }],
+    // A cancel must be able to replace a trade stuck at the trade's ceiling (+10%).
+    ["a way out's fee ceiling under 110% of the trade's", (c) => { chain(c).wayOutMaxFeePerGasWei = "109999999999"; }],
     ["a secret name with a path", (c) => { chain(c).nodeEndpointSecret = "projects/x/secrets/y"; }],
     ["a Firestore database name that is not one", (c) => { (c.firestore as Json).database = "Default"; }],
   ];

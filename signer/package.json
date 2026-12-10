@@ -15,13 +15,15 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "gate": "pnpm lint && pnpm typecheck && pnpm test:coverage && pnpm build",
-    "start": "node dist/main.js"
+    "start": "node dist/main.js",
+    "capture": "vitest run --config vitest.capture.config.ts"
   },
   "dependencies": {
     "viem": "2.58.6"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@foundry-rs/anvil": "1.7.1",
     "@types/node": "22.20.5",
     "@vitest/coverage-v8": "5.1.1",
     "eslint": "10.15.0",

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { start, StartRefused } from "../src/start.js";
 import { ANVIL_KEY_1 } from "./support/anvil.js";
-import { FakeChain, fakeCallers } from "./support/fakes.js";
+import { FakeChain, FakeChainCaller, fakeCallers } from "./support/fakes.js";
 import { FakeKey } from "./support/fake-key.js";
 import { harness, RecordingLogger, TEST_CONFIG, trade } from "./support/harness.js";
 import { MemoryStore } from "./support/memory-store.js";
@@ -10,6 +10,7 @@ const parts = {
   config: TEST_CONFIG,
   ledgerStore: new MemoryStore(),
   chainNonces: new FakeChain(),
+  chainCaller: new FakeChainCaller(),
   callers: fakeCallers,
   logger: new RecordingLogger(),
 };
@@ -36,9 +37,9 @@ describe("start", () => {
     });
   });
 
-  it("holds the trading wallet to its own policy unless told otherwise: trades are not built", async () => {
+  it("holds the trading wallet to its own policy unless told otherwise: its router templates read the call", async () => {
     const h = await harness();
-    expect(await h.service.sign([trade()])).toMatchObject({ rule: "trades-not-built" });
-    expect(h.logger.lines.at(-1)).toMatchObject({ event: "refused", fields: { rule: "trades-not-built", nonce: 7 } });
+    expect(await h.service.sign([trade()])).toMatchObject({ rule: "calldata-not-canonical" });
+    expect(h.logger.lines.at(-1)).toMatchObject({ event: "refused", fields: { rule: "calldata-not-canonical", nonce: 7 } });
   });
 });

@@ -1,7 +1,9 @@
 // The service's surface over Node's own http module (ADR-003 section 3):
 //   POST /v1/sign               one intent or a bundle in; signed transactions
 //                               or a refusal out
-//   GET  /v1/accounts/{account} the wallet's address and destinations
+//   GET  /v1/accounts/{account} the wallet's address, and per chain its
+//                               destinations, fee bounds, routers, listed
+//                               tokens and the budget left in the window
 // Every call passes the caller check first. The import endpoints of
 // section 8 are a later slice.
 //
@@ -57,7 +59,7 @@ async function handle(
   }
 
   if (route === "account") {
-    const view = service.account((accountMatch as RegExpExecArray)[1] as string);
+    const view = await service.account((accountMatch as RegExpExecArray)[1] as string);
     send(response, view === undefined ? 404 : 200, view ?? { error: "not-found" });
     return;
   }

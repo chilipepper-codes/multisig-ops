@@ -1,0 +1,44 @@
+// The approvals a swap calls for (section 6), built here and compared byte
+// for byte; the bundle forms are tried through the service in
+// trading-wallet.test.ts.
+
+import { describe, expect, it } from "vitest";
+import { approvalsFor, approvalsMatch } from "../src/policy/approvals.js";
+import type { SwapReading } from "../src/templates/swap-reading.js";
+import { AERO_FACTORY, AERO_ROUTER, NATIVE, PERMIT2, ROUTER, trade, USDC, WALLET, WETH } from "./support/intents.js";
+import { erc20Approve, permit2Approve } from "./support/swaps.js";
+
+const UR = { template: "universal-router-2.1.2", address: ROUTER, permit2: PERMIT2 } as const;
+const AERO = { template: "aerodrome-router", address: AERO_ROUTER, poolFactory: AERO_FACTORY } as const;
+const reading: SwapReading = { tokenIn: WETH, amountIn: 5n, tokenOut: USDC, minimumOut: 1n, recipient: WALLET, deadline: 1_800_000_000n };
+
+describe("approvalsFor", () => {
+  it("is the token's approval to Permit2, then Permit2's to the router until the deadline", () => {
+    expect(approvalsFor(reading, UR)).toEqual([
+      { to: WETH, data: erc20Approve(PERMIT2, 5n) },
+      { to: PERMIT2, data: permit2Approve(WETH, ROUTER, 5n, 1_800_000_000n) },
+    ]);
+  });
+
+  it("is the token's approval to Aerodrome's router", () => {
+    expect(approvalsFor(reading, AERO)).toEqual([{ to: WETH, data: erc20Approve(AERO_ROUTER, 5n) }]);
+  });
+
+  it("is nothing for the native coin, and undefined past Permit2's 48-bit expiration", () => {
+    expect(approvalsFor({ ...reading, tokenIn: NATIVE }, UR)).toEqual([]);
+    expect(approvalsFor({ ...reading, deadline: 1n << 48n }, UR)).toBeUndefined();
+  });
+});
+
+describe("approvalsMatch", () => {
+  const expected = approvalsFor(reading, UR) ?? [];
+  const sent = expected.map((call, i) => trade({ attemptId: `a${i}`, nonce: 7 + i, to: call.to, data: call.data }));
+
+  it("accepts none, or all of them in order, without value", () => {
+    expect(approvalsMatch([], expected)).toBe(true);
+    expect(approvalsMatch(sent, expected)).toBe(true);
+    expect(approvalsMatch(sent.slice(1), expected)).toBe(false);
+    expect(approvalsMatch([sent[1], sent[0]].filter((x) => x !== undefined), expected)).toBe(false);
+    expect(approvalsMatch(sent.map((intent) => ({ ...intent, value: 1n })), expected)).toBe(false);
+  });
+});
