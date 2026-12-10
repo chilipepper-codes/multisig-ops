@@ -6,7 +6,7 @@
 // The trading policy's fields of section 9 (routers, reserve assets, listed
 // tokens, the budget) are read in trade-config.ts.
 
-import type { Address } from "viem";
+import { zeroAddress, type Address } from "viem";
 import {
   address,
   asArray,
@@ -41,6 +41,18 @@ export interface ChainConfig {
    */
   readonly wayOutMaxFeePerGasWei: bigint;
   readonly wayOutMaxGas: bigint;
+  /**
+   * How many ways out the wallet may sign on this chain in any rolling hour
+   * (section 5, "Ways out are counted"; owner, 2026-12-10). Counted in the
+   * service's memory (rules/way-out-count.ts).
+   */
+  readonly wayOutMaxPerHour: number;
+  /**
+   * Spenders an approval reset is signed for besides the listed routers and
+   * their Permit2 (section 6, "The approval reset is signed for known
+   * spenders only"): routers taken off the list since, kept for revoking only.
+   */
+  readonly revokeOnlySpenders: readonly Address[];
   /** The Secret Manager secret holding this chain's node endpoint; its value is never in a file. */
   readonly nodeEndpointSecret: string;
   /** Routers, reserve assets, listed tokens, the budget (trade-config.ts). */
@@ -152,12 +164,19 @@ function readChain(json: unknown, where: string, accountAddress: Address): Chain
     throw new InvalidInput(`${where}.destinations must not hold the wallet's own address`);
   }
   const fees = readFeeBounds(raw, where);
+  const wayOutMaxPerHour = safeInteger(raw.wayOutMaxPerHour, 1, `${where}.wayOutMaxPerHour`);
+  if (wayOutMaxPerHour > MAX_WAY_OUTS_PER_HOUR) {
+    throw new InvalidInput(`${where}.wayOutMaxPerHour must be at most ${MAX_WAY_OUTS_PER_HOUR}`);
+  }
+  const trade = readTradeConfig(raw, where);
   return {
     chainId: safeInteger(raw.chainId, 1, `${where}.chainId`),
     name: matching(raw.name, ID, `${where}.name`),
     destinations,
     ...fees,
-    trade: readTradeConfig(raw, where),
+    wayOutMaxPerHour,
+    revokeOnlySpenders: readRevokeOnlySpenders(raw, trade, where),
+    trade,
     nodeEndpointSecret: matching(raw.nodeEndpointSecret, SECRET_NAME, `${where}.nodeEndpointSecret`),
   };
 }
@@ -170,6 +189,8 @@ const CHAIN_FIELDS = [
   "tradeMaxGas",
   "wayOutMaxFeePerGasWei",
   "wayOutMaxGas",
+  "wayOutMaxPerHour",
+  "revokeOnlySpenders",
   "nodeEndpointSecret",
   ...TRADE_FIELDS,
 ] as const;
@@ -199,6 +220,27 @@ function readFeeBounds(
   if (tradeMaxGas < MIN_GAS) throw new InvalidInput(`${where}.tradeMaxGas must be at least ${MIN_GAS}`);
   if (wayOutMaxGas < MIN_GAS) throw new InvalidInput(`${where}.wayOutMaxGas must be at least ${MIN_GAS}`);
   return { tradeMaxFeePerGasWei, tradeMaxGas, wayOutMaxFeePerGasWei, wayOutMaxGas };
+}
+
+/** One way out a second on average: far above any evacuation, and a bound on a typo. */
+const MAX_WAY_OUTS_PER_HOUR = 3_600;
+
+/**
+ * The spenders kept for revoking only. An address that is already a known
+ * spender (a listed router, or the Permit2 a listed router names) is refused
+ * as a mistake: a router taken off the list is moved here, not copied.
+ */
+function readRevokeOnlySpenders(raw: Record<string, unknown>, trade: TradeConfig, where: string): readonly Address[] {
+  const spenders = asArray(raw.revokeOnlySpenders, `${where}.revokeOnlySpenders`).map((s, i) =>
+    address(s, `${where}.revokeOnlySpenders[${i}]`),
+  );
+  noDuplicates(spenders.map((s) => s.toLowerCase()), `${where}.revokeOnlySpenders`);
+  if (spenders.includes(zeroAddress)) throw new InvalidInput(`${where}.revokeOnlySpenders must not hold the zero address`);
+  const routerSpenders = trade.routers.flatMap((r) => (r.template === "universal-router-2.1.2" ? [r.address, r.permit2] : [r.address]));
+  if (spenders.some((s) => routerSpenders.includes(s))) {
+    throw new InvalidInput(`${where}.revokeOnlySpenders must not hold a listed router or its Permit2`);
+  }
+  return spenders;
 }
 
 function noDuplicates(values: readonly string[], what: string): void {
