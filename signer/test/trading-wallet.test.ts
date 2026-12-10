@@ -8,6 +8,7 @@ import type { ChainConfig } from "../src/config.js";
 import type { Intent } from "../src/intent.js";
 import { BUDGETS, budgetId, decodeBudget } from "../src/ledger/budget-record.js";
 import { MAX_DEADLINE_SECONDS, TradingWalletPolicy } from "../src/policy/trading-wallet.js";
+import { quoteFloor } from "../src/quote/quote.js";
 import type { Refusal } from "../src/refusal.js";
 import { FakeChainCaller } from "./support/fakes.js";
 import {
@@ -28,6 +29,8 @@ import {
   TOKEN,
   trade,
   USDC,
+  V4_HOOKS,
+  V4_QUOTER,
   WALLET,
   WETH,
   WETH_USDC_PAIR,
@@ -63,6 +66,7 @@ function debits(h: Harness) {
 }
 
 /** 1 WETH sells for 2,988.02 USDC in the fake pair; 1% tolerance gives a floor of 2,958.14. */
+const WETH_SALE_QUOTE = 2_988_020_943n;
 const WETH_SALE_FLOOR = 2_958_140_734n;
 
 describe("the bundle", () => {
@@ -204,21 +208,39 @@ describe("a listed token against anything else", () => {
     expect(h.caller.calls).toBe(0);
   });
 
-  /** A configuration where WETH and USDC are both listed: each must be the other's pool side. */
-  function bothListed(otherOfUsdc: `0x${string}`): ChainConfig {
+  /** A configuration where USDC is listed too, against `otherOfUsdc`, through the fake pair, with no tolerance. */
+  function usdcListedAgainst(otherOfUsdc: `0x${string}`): ChainConfig {
     const chain = TEST_CONFIG.accounts[0]?.chains[0] as ChainConfig;
-    const usdc = { token: USDC, otherAsset: otherOfUsdc, pool: { kind: "aerodrome-v2", pool: AERO_TOKEN }, toleranceBps: 0 } as const;
+    const usdc = { token: USDC, otherAsset: otherOfUsdc, pool: { kind: "uniswap-v2", pair: WETH_USDC_PAIR }, toleranceBps: 0 } as const;
     return { ...chain, trade: { ...chain.trade, listedTokens: [...chain.trade.listedTokens, usdc] } };
   }
 
-  it("when both are listed, passes only if each is the other's pool side, quoted from the token in's pool", async () => {
+  it("when each token is listed against the other, both pools' floors hold: the stricter one binds", async () => {
     const caller = new FakeChainCaller();
     const policy = new TradingWalletPolicy(caller, () => NOW);
     const account = TEST_CONFIG.accounts[0];
     if (account === undefined) throw new Error("no account");
-    const intent = swap(v2([WETH, USDC], ETHER, WETH_SALE_FLOOR));
-    expect(await policy.classifyTrades([intent], account, bothListed(WETH))).toEqual({ result: "allowed" });
-    expect(await policy.classifyTrades([intent], account, bothListed(MEME))).toMatchObject({ rule: "listed-token-against-other-asset" });
+    const chain = usdcListedAgainst(WETH);
+    // WETH's own floor (1% tolerance) passes its pool; USDC's listing allows no tolerance.
+    const atWethFloor = swap(v2([WETH, USDC], ETHER, WETH_SALE_FLOOR));
+    expect(await policy.classifyTrades([atWethFloor], account, chain)).toMatchObject({ rule: "listed-token-below-quote" });
+    const atQuote = swap(v2([WETH, USDC], ETHER, WETH_SALE_QUOTE));
+    expect(await policy.classifyTrades([atQuote], account, chain)).toEqual({ result: "allowed" });
+    const belowQuote = swap(v2([WETH, USDC], ETHER, WETH_SALE_QUOTE - 1n));
+    expect(await policy.classifyTrades([belowQuote], account, chain)).toMatchObject({ rule: "listed-token-below-quote" });
+  });
+
+  it("when the other token is listed against something else, the pool that holds this pair prices the trade", async () => {
+    const caller = new FakeChainCaller();
+    const policy = new TradingWalletPolicy(caller, () => NOW);
+    const account = TEST_CONFIG.accounts[0];
+    if (account === undefined) throw new Error("no account");
+    // USDC listed against MEME: WETH for USDC is still WETH's pool's pair, held to WETH's floor.
+    const chain = usdcListedAgainst(MEME);
+    expect(await policy.classifyTrades([swap(v2([WETH, USDC], ETHER, WETH_SALE_FLOOR))], account, chain)).toEqual({ result: "allowed" });
+    expect(await policy.classifyTrades([swap(v2([WETH, USDC], ETHER, WETH_SALE_FLOOR - 1n))], account, chain)).toMatchObject({
+      rule: "listed-token-below-quote",
+    });
   });
 });
 
@@ -306,13 +328,30 @@ describe("a reserve asset that is also listed", () => {
     expect(debits(h).map((d) => d.microDollars)).toEqual([TENTH_ETHER_DOLLARS]);
   });
 
-  it("a listed token whose pool's other side is listed ether: refused, both being listed (README, Choices; with the owner)", async () => {
-    // MEME listed against WETH; WETH is listed against USDC, so each is not the other's pool side.
-    const memeListed = { token: MEME, otherAsset: WETH, pool: { kind: "uniswap-v2", pair: WETH_USDC_PAIR }, toleranceBps: 100 } as const;
+  it("a listed token whose pool's other side is listed ether: held to its own pool's quote, both ways, with no debit", async () => {
+    // MEME listed against WETH through a v4 pool; WETH is itself listed against USDC.
+    const memeListed = {
+      token: MEME,
+      otherAsset: WETH,
+      pool: { kind: "uniswap-v4", quoter: V4_QUOTER, fee: 3000, tickSpacing: 60, hooks: V4_HOOKS },
+      toleranceBps: 100,
+    } as const;
     const chain: ChainConfig = { ...baseChain, trade: { ...baseChain.trade, listedTokens: [...baseChain.trade.listedTokens, memeListed] } };
     const caller = new FakeChainCaller();
-    expect(await classify(caller, swap(v2([WETH, MEME], ETHER / 10n, 1n)), chain)).toMatchObject({ rule: "listed-token-against-other-asset" });
-    expect(await classify(caller, swap(v2([MEME, WETH], 1_000n, 1n)), chain)).toMatchObject({ rule: "listed-token-against-other-asset" });
+    // The fake quoter gives five of currency1 per unit of currency0, and a fifth the other way.
+    const quoteOf = (tokenIn: `0x${string}`, tokenOut: `0x${string}`, amountIn: bigint) =>
+      BigInt(tokenIn) < BigInt(tokenOut) ? amountIn * 5n : amountIn / 5n;
+    for (const [tokenIn, tokenOut] of [
+      [WETH, MEME],
+      [MEME, WETH],
+    ] as const) {
+      const amountIn = 1_000_000n;
+      const floor = quoteFloor(quoteOf(tokenIn, tokenOut, amountIn), 100);
+      expect(await classify(caller, swap(v2([tokenIn, tokenOut], amountIn, floor)), chain)).toEqual({ result: "allowed" });
+      expect(await classify(caller, swap(v2([tokenIn, tokenOut], amountIn, floor - 1n)), chain)).toMatchObject({
+        rule: "listed-token-below-quote",
+      });
+    }
   });
 });
 

@@ -214,11 +214,12 @@ Where ADR-003 is silent, the more conservative reading was taken.
     router for the amount in until the deadline; for Aerodrome, the token's
     approve of the router for the amount in. An approval on its own, or for
     another amount or spender, is refused (`approval-not-for-its-swap`).
-18. **Two listed tokens** may trade only when each is the other's pool side;
-    otherwise the trade is refused. The quote uses the token sold's pool.
-    A consequence: a listed token whose pool's other side is ether, where
-    ether is itself listed against a stablecoin, is refused against ether
-    (with the owner).
+18. **Two listed tokens.** A trade is held to the quote when one token's
+    listed pool holds exactly this pair, whether or not the other token is
+    listed against something else (a token listed against ether, where
+    ether is listed against a stablecoin, trades against ether on its own
+    pool's quote). Where each is listed against the other, both pools'
+    floors hold. Where neither pool holds the pair, rule 19 decides.
 19. **A reserve asset that is also listed** (ADR-003 section 6, clarified
     2026-12-10). Ether is listed, since it is valued through its own pool,
     and it is a reserve asset. The cases run in this order:

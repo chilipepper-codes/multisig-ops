@@ -13,8 +13,9 @@
 //      asset that is also listed"):
 //      a. a listed token against its listed pool's other asset: the minimum
 //         out is at least the signer's quote from that pool, less the
-//         token's tolerance. When both sides are listed, each must be the
-//         other's pool side (README, "Choices"), or it is refused;
+//         token's tolerance. The other side may be listed too: the pool
+//         that holds this pair prices the trade, and where each token is
+//         listed against the other, both pools' floors hold;
 //      b. otherwise, a listed token that is not a reserve asset, on either
 //         side, whatever is on the other: refused;
 //      c. otherwise only reserve assets (listed or not) and unlisted tokens
@@ -87,19 +88,20 @@ export class TradingWalletPolicy implements AccountPolicy {
     const listedIn = findListed(trade, swap.tokenIn);
     const listedOut = findListed(trade, swap.tokenOut);
 
-    // a. A listed token against its listed pool's other asset.
-    const pairsIn = listedIn !== undefined && listedIn.otherAsset === swap.tokenOut;
-    const pairsOut = listedOut !== undefined && listedOut.otherAsset === swap.tokenIn;
-    if (pairsIn || pairsOut) {
-      // Both listed: only when each is the other's pool side (README, "Choices").
-      if (listedIn !== undefined && listedOut !== undefined && !(pairsIn && pairsOut)) {
-        return refuse("listed-token-against-other-asset");
-      }
-      const listed = (pairsIn ? listedIn : listedOut) as ListedToken;
-      const quote = await quoteListedPool(this.chain, chainId, listed, swap.tokenIn, swap.amountIn);
-      const floor = quoteFloor(quote, listed.toleranceBps);
-      if (swap.minimumOut < floor) {
-        return refuse("listed-token-below-quote", `Minimum ${swap.minimumOut}; quote ${quote}, floor ${floor}.`);
+    // a. A listed token against its listed pool's other asset: held to the quote
+    //    from that pool. The other side may be listed too (ether is, against a
+    //    stablecoin): the pool that holds this pair prices the trade. Where each
+    //    token is listed against the other, both pools' floors hold.
+    const pricedBy: ListedToken[] = [];
+    if (listedIn !== undefined && listedIn.otherAsset === swap.tokenOut) pricedBy.push(listedIn);
+    if (listedOut !== undefined && listedOut.otherAsset === swap.tokenIn) pricedBy.push(listedOut);
+    if (pricedBy.length > 0) {
+      for (const listed of pricedBy) {
+        const quote = await quoteListedPool(this.chain, chainId, listed, swap.tokenIn, swap.amountIn);
+        const floor = quoteFloor(quote, listed.toleranceBps);
+        if (swap.minimumOut < floor) {
+          return refuse("listed-token-below-quote", `Minimum ${swap.minimumOut}; quote ${quote}, floor ${floor}.`);
+        }
       }
       return { result: "allowed" };
     }
