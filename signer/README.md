@@ -3,8 +3,8 @@
 The only identity allowed to ask Cloud KMS to sign. The engine in
 portfolio-tools sends it an intent and gets back a signed transaction or a
 refusal naming its rule. The specification is
-[ADR-003](../docs/decisions/003-signer-build.md); this release is its first
-slice, "the core". Security-critical: the owner reads every line before it
+[ADR-003](../docs/decisions/003-signer-build.md); this release holds its
+first two slices, "the core" and the trading wallet's policy. Security-critical: the owner reads every line before it
 merges.
 
 ## What this release does
@@ -12,13 +12,23 @@ merges.
 - `POST /v1/sign`: one intent, or a bundle of up to three at consecutive
   nonces, signed whole or not at all.
 - `GET /v1/accounts/{account}`: the wallet's address and, per chain, its
-  destinations and fee bounds (for trades and for ways out).
+  destinations, fee bounds (for trades and for ways out), routers, listed
+  tokens and the budget left in the window (`null` when the ledger cannot
+  be read).
 - Signs the **ways out** of section 6 (a native or token transfer to a
   destination, an approval set back to zero, a cancel) for the trading
   wallet, whatever the ledger and the chain say.
-- **Refuses every trade** with `trades-not-built`: the trading policy is the
-  next slice. The never-send-twice rules for trades are built and tested,
-  through a test policy that allows trades.
+- Signs a **trade** only as section 6 allows it: a swap on a listed router,
+  read by that router's strict template (section 7), with its exact
+  approvals bundled before it or none; a listed token against its pool's
+  other asset at no less than the quote minus the token's tolerance; a buy
+  of an unlisted token with a reserve asset within the rolling budget; a
+  sale of an unlisted token for a reserve asset with a minimum above zero.
+  Anything else is refused, naming its rule. A quote that cannot be read
+  refuses that trade only (`quote-unavailable`).
+- Templates: Universal Router 2.1.2 exact-in through v2, v3 and v4 pools
+  (hooked v4 pools included), ERC-20s in through Permit2; Aerodrome's router
+  (`swapExactTokensForTokens`) on Base.
 
 ## Layout
 
@@ -36,9 +46,22 @@ merges.
 | `src/auth/google-id-token.ts` | Google identity token verified with Node's crypto; the callers' list |
 | `src/policy/policy.ts` | The seam a policy plugs into: way out, allowed trade, or refusal |
 | `src/policy/ways-out.ts` | Section 6's first table |
-| `src/policy/trading-wallet.ts` | The trading wallet's policy as far as this release goes |
+| `src/policy/trading-wallet.ts` | Section 6's trading rules: deadline, approvals, the five cases |
+| `src/policy/approvals.ts` | The exact approvals a swap is allowed to bring, and their match |
+| `src/trade-config.ts` | Routers, reserve assets, listed tokens and their pools, the budget: read strictly |
+| `src/templates/templates.ts` | Which template reads a call to a listed router |
+| `src/templates/universal-router.ts` | Universal Router 2.1.2's exact-in template (v2, v3, v4) |
+| `src/templates/aerodrome-router.ts` | Aerodrome's router template |
+| `src/templates/strict-abi.ts` | Decode, re-encode, compare byte for byte |
+| `src/templates/swap-reading.ts` | What a template reads out of a swap |
+| `src/quote/quote.ts` | A listed token's quote through its pool, on the signer's own node |
+| `src/quote/dollars.ts` | A reserve amount in micro-dollars (stablecoin at par, ether through its pool) |
+| `src/rules/budget.ts` | The rolling budget: what is spent in the window, the debit written with the claim |
+| `src/ledger/budget-record.ts` | The budget's ledger document |
+| `src/chain/json-rpc.ts` | The node endpoint: JSON-RPC with the chain id checked on every read |
+| `src/chain/chain-caller.ts` | `eth_call` at `latest`, behind an interface |
 | `src/policy/policies.ts` | Which policy an account kind is held to |
-| `src/rules/never-send-twice.ts` | Section 5's rules for trades |
+| `src/rules/never-send-twice.ts` | Section 5's rules for trades; the budget's debit rides in the claim's commit |
 | `src/ledger/store.ts` | The ledger's storage interface: create-if-absent, replace-if-unchanged, all or none |
 | `src/ledger/records.ts` | What the ledger holds, and under which document ids |
 | `src/ledger/firestore-store.ts` | That interface over Firestore's REST API |
@@ -51,7 +74,9 @@ merges.
 | `src/signing/sign-transaction.ts` | The signed EIP-1559 transaction's assembly and the recovery id |
 | `src/google/*.ts` | CRC32C, the metadata server's access token, Google error bodies |
 | `config/test-instance.example.json` | An example configuration with anvil's addresses |
-| `test/` | Hermetic tests; `test/support/` holds the fakes, `test/fixtures/` the documented shapes |
+| `test/` | Hermetic tests; `test/support/` holds the fakes, `test/fixtures/` the documented shapes and the real router transactions |
+| `test/fork/` | The templates proved on anvil loaded with committed states (`states/*.json.gz`) |
+| `scripts/capture.ts` | `pnpm capture`: how the router transactions and the fork states were captured |
 
 ## Running it
 
@@ -61,6 +86,22 @@ pnpm gate        # lint, typecheck, tests with coverage, build
 ```
 
 Runtime dependency: `viem`, nothing else. Install scripts are off (`.npmrc`).
+
+The fork tests run inside `pnpm gate`, on anvil from npm
+(`@foundry-rs/anvil`, a development dependency pinned to 1.7.1). Its binary
+comes as a plain file in the platform package (`@foundry-rs/anvil-linux-amd64`
+and its siblings, optional dependencies), so no install script is needed;
+the package's postinstall only downloads a fallback when the platform
+package is missing, and it does not run here. Anvil loads each committed
+state with `--load-state`, the chain id and the block's timestamp: no fork
+URL, no key. Without anvil the fork tests are skipped locally and fail in CI
+(`CI=true`), and a last test fails unless every vector ran.
+
+The fixtures were captured once with `ALCHEMY_API_KEY=… CAPTURE=vectors|forks
+pnpm capture` (read-only calls; the key stays in the capture's relay, is
+never given to anvil, and every file written is checked not to hold it; a
+state is written only if a fresh anvil loaded with it gives the same
+outcome). Nothing else reads the key.
 
 The process reads `SIGNER_CONFIG` (the configuration file's path), `PORT`,
 and `SIGNER_NODE_ENDPOINT_<chainId>` for each configured chain (the
@@ -162,6 +203,86 @@ Where ADR-003 is silent, the more conservative reading was taken.
 15. **The node endpoint** reaches the process as an environment variable
     filled from the secret the configuration names; the read checks the
     endpoint's chain id each time, and never logs or quotes the URL.
-16. **The configuration's trade fields** (routers, listed tokens, reserve
-    assets, the budget) are not read by this release, so they are refused
-    as unknown fields until the trading policy adds them.
+16. **A swap's deadline** must lie after now and at most an hour ahead
+    (`deadline-out-of-range`); the Permit2 approval's expiration is that
+    deadline (an expiration of zero means the current block only).
+17. **Approvals are all or nothing.** A swap brings either no approval or
+    exactly the ones its route needs: for the Universal Router, the token's
+    approve of Permit2 for the amount in, then Permit2's approve of the
+    router for the amount in until the deadline; for Aerodrome, the token's
+    approve of the router for the amount in. An approval on its own, or for
+    another amount or spender, is refused (`approval-not-for-its-swap`).
+18. **Two listed tokens** may trade only when each is the other's pool side;
+    otherwise the trade is refused. The quote uses the token sold's pool.
+19. **WETH is listed** (ether is valued through its pool), so a trade of
+    WETH against an unlisted token is "a listed token against anything else"
+    and refused; buying or selling an unlisted token goes through the native
+    coin or a stablecoin. The native coin and WETH are distinct tokens.
+20. **A buy is a reserve asset in**, whatever comes out: it is debited.
+21. **Ether is valued at its sale quote** through the configured pool, which
+    understates it by the pool's fee and impact; a stablecoin at par, rounded
+    up to the micro-dollar, its decimals checked on chain.
+22. **The debit stays** once the claim's commit holds it, even if the key
+    then fails; the same intent completes the claim without a second debit,
+    and a replacement is not debited.
+23. **The account view's budget left** is `null` when the ledger cannot be
+    read; the view never invents a figure.
+24. **Calldata is canonical or refused.** It is decoded, encoded again, and
+    compared byte for byte: trailing bytes (the Uniswap interface's 22-byte
+    suffix among them) and v4 swaps encoded without `minHopPriceX36` (the
+    layout before 2.1.2, which the deployed router reads differently) are
+    refused.
+25. **A v4 swap's minimum** is the larger of the swap action's minimum and
+    the TAKE_ALL minimum; an Aerodrome swap's minimum is its argument,
+    checked against the amounts the route computes.
+26. **The Universal Router template reads the call, not the address**; the
+    policy checks the target is the listed router of that chain, so another
+    chain's router is `router-not-listed`.
+
+## The quote
+
+A listed token's quote is read on the signer's own node endpoint (section
+9's secret), at `latest`, through `ChainCaller`: Uniswap v2 pairs by their
+reserves and the 0.3% formula, Aerodrome pools by `getAmountOut`, Uniswap v4
+pools by the V4Quoter's `quoteExactInputSingle`. It trusts: the node to
+answer honestly for the chain id it reports; the configured pool, quoter and
+hooks addresses; the pool's state in the latest block (a pool moved in the
+same block, or a sandwich around the trade, is not seen: the tolerance is
+the only margin). It does not trust the engine's figures. A fee-on-transfer
+token makes the quote overstate what arrives, which refuses rather than
+allows. A read that fails, or a chain id that differs, refuses that trade
+only.
+
+## The budget
+
+A rolling window per account and chain (`budgets/{address}-{chain}`), a list
+of debits `{attemptId, at, microDollars}`. A buy's debit is computed before
+the claim and written in the same Firestore commit as the nonce claim, with
+the budget document's version (or "must not exist") as its precondition. Two
+concurrent buys read the same version; one commit wins, the other fails its
+precondition and is refused as a ledger conflict, to be asked again against
+the new total. Tests show both the deterministic case (a write slipped in
+before the commit) and two buys sent at once.
+
+## Left for later
+
+- Exact-out swaps; multi-hop v4 paths; v4's SETTLE and TAKE with open
+  deltas; WRAP_ETH and UNWRAP_WETH; Aerodrome's native-coin and
+  fee-on-transfer entry points.
+- A Uniswap v3 pool kind for listed tokens (v3 swaps are read, but only an
+  unlisted token's buy or sale can go through one).
+- Universal Router 2.0 and 2.2 on Base, which carry most of its traffic.
+- The short-average check against the quote.
+- An end-to-end run of the service itself on a fork.
+- Which spenders an approval reset is signed for (owner, pending; the seam
+  is marked in `src/policy/ways-out.ts`).
+- Fees counted in the budget: stopped, see below.
+
+## Stopped: fees in the budget
+
+Counting a trade's fee in the budget cannot be built as written. A
+replacement raises the fee but is not debited again (section 5), so a fee
+debited per attempt misses the bumps; debiting gas times the ceiling up
+front consumes the budget with ordinary sales; and a sale "passes on the
+app's minimum", which a fee counted in an exhausted budget would refuse.
+The owner decides; the gas cap per chain (`tradeMaxGas`) is built.

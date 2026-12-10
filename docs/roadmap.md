@@ -2,7 +2,7 @@
 
 Live status of the custody layer: what is decided, what is being built, what is
 queued. Design rationale lives in `docs/decisions/`, not here. What is built
-so far is the signer's core (phase 2, below).
+so far is the signer's core and its trading policy (phase 2, below).
 
 ## Decided (ADR-001, amended by ADR-002)
 
@@ -127,13 +127,19 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
      signed without the ledger or the chain; the policy seam; the caller
      check on Google identity tokens; `POST /v1/sign` and
      `GET /v1/accounts/{account}`; the configuration checked at start.
-     Every trade is refused until the trading policy lands. The KMS,
-     Firestore and identity-token shapes are from the documentation, to be
-     proved on the test instance.
-   - **Next:** the trading policy (approvals, the router templates with
-     their fork proofs, the listed-token quote, the budget); then creation
-     and operations (the import, break-glass, the Pulumi program, the
-     runbook).
+     The KMS, Firestore and identity-token shapes are from the
+     documentation, to be proved on the test instance.
+   - **Built: the trading policy** (the second slice). Section 6's rules
+     with exact approvals bundled with their swap; strict templates for
+     Universal Router 2.1.2 exact-in (v2, v3, v4, hooked v4, Permit2) and
+     Aerodrome's router on Base, pinned against 301 real transactions and
+     proved on anvil from committed states; the listed-token quote on the
+     signer's own node; the rolling budget debited in the claim's commit; a
+     gas cap per chain and the ways out's own fee bound. Fees in the budget
+     are stopped, for the owner (`signer/README.md`).
+   - **Next:** creation and operations (the import, break-glass, the Pulumi
+     program, the runbook); the templates left for later in
+     `signer/README.md`.
 
 3. **The Safes.** The fork test harness: a Safe, Roles and Delay
    deployment on a fork of each chain, a policy applied, the allowed list
