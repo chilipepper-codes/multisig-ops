@@ -1,8 +1,8 @@
 # Roadmap
 
 Live status of the custody layer: what is decided, what is being built, what is
-queued. Design rationale lives in `docs/decisions/`, not here. Nothing here is
-built yet (2026-11-25).
+queued. Design rationale lives in `docs/decisions/`, not here. What is built
+so far is the signer's core (phase 2, below).
 
 ## Decided (ADR-001, amended by ADR-002)
 
@@ -118,6 +118,22 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    calldata templates over an outcome-checking helper contract, is
    [ADR-003](decisions/003-signer-build.md) (proposed, 2026-12-04).
    Security-critical: all of it.
+   - **Built: the core** (ADR-003's first slice, in `signer/`). The
+     tooling and its CI gate; signing with KMS over REST (keccak256 in the
+     SHA-256 digest field, CRC32C both ways, DER read strictly, low S, the
+     recovery id found by recovery) and a fake key on an anvil key; the
+     ledger over Firestore's REST API and in memory, with the
+     never-send-twice rules for trades; the ways out, recognised first and
+     signed without the ledger or the chain; the policy seam; the caller
+     check on Google identity tokens; `POST /v1/sign` and
+     `GET /v1/accounts/{account}`; the configuration checked at start.
+     Every trade is refused until the trading policy lands. The KMS,
+     Firestore and identity-token shapes are from the documentation, to be
+     proved on the test instance.
+   - **Next:** the trading policy (approvals, the router templates with
+     their fork proofs, the listed-token quote, the budget); then creation
+     and operations (the import, break-glass, the Pulumi program, the
+     runbook).
 
 3. **The Safes.** The fork test harness: a Safe, Roles and Delay
    deployment on a fork of each chain, a policy applied, the allowed list
