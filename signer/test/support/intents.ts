@@ -1,0 +1,64 @@
+// Intents for tests: the test wallet (anvil key 0), its destination (anvil
+// address 1), a router and a token, and builders for trades and ways out.
+
+import { getAddress, type Address, type Hex } from "viem";
+import type { Intent } from "../../src/intent.js";
+import { ANVIL_ADDRESS_0, ANVIL_ADDRESS_1 } from "./anvil.js";
+
+export const WALLET = ANVIL_ADDRESS_0;
+export const DESTINATION = ANVIL_ADDRESS_1;
+export const CHAIN = 31337;
+export const CHAIN_WITHOUT_DESTINATION = 8453;
+export const FEE_CEILING = 100_000_000_000n; // 100 gwei
+export const ROUTER: Address = getAddress("0x00000000000000000000000000000000000000aa");
+export const TOKEN: Address = getAddress("0x00000000000000000000000000000000000000bb");
+
+/** A trade intent (to a router, with calldata), with any field overridden. */
+export function trade(overrides: Partial<Intent> = {}): Intent {
+  return {
+    attemptId: "attempt-1",
+    account: "trading",
+    chainId: CHAIN,
+    to: ROUTER,
+    data: "0x3593564c0000000000000000000000000000000000000000000000000000000000000001",
+    value: 0n,
+    gas: 300_000n,
+    maxFeePerGas: 2_000_000_000n,
+    maxPriorityFeePerGas: 1_000_000_000n,
+    nonce: 7,
+    ...overrides,
+  };
+}
+
+export function erc20Call(selector: "transfer" | "approve", to: Address, amount: bigint): Hex {
+  const selectors = { transfer: "a9059cbb", approve: "095ea7b3" } as const;
+  return `0x${selectors[selector]}${to.slice(2).toLowerCase().padStart(64, "0")}${amount.toString(16).padStart(64, "0")}`;
+}
+
+/** The four ways out of section 6's first table, at a given nonce. */
+export function waysOut(nonce = 7): Record<string, Intent> {
+  const base = { account: "trading", chainId: CHAIN, gas: 100_000n, nonce, maxFeePerGas: 500_000_000_000n, maxPriorityFeePerGas: 1n };
+  return {
+    "native-transfer": { ...base, attemptId: "out-native", to: DESTINATION, data: "0x", value: 10n ** 18n },
+    "token-transfer": { ...base, attemptId: "out-token", to: TOKEN, data: erc20Call("transfer", DESTINATION, 5n), value: 0n },
+    "approval-to-zero": { ...base, attemptId: "out-approve", to: TOKEN, data: erc20Call("approve", ROUTER, 0n), value: 0n },
+    cancel: { ...base, attemptId: "out-cancel", to: WALLET, data: "0x", value: 0n },
+  };
+}
+
+/** An intent as the engine sends it over the wire. */
+export function wireIntent(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    attemptId: "attempt-1",
+    account: "trading",
+    chainId: 31337,
+    to: "0x00000000000000000000000000000000000000aa",
+    data: "0x3593564c",
+    value: "0",
+    gas: "300000",
+    maxFeePerGas: "2000000000",
+    maxPriorityFeePerGas: "1000000000",
+    nonce: 7,
+    ...overrides,
+  };
+}
