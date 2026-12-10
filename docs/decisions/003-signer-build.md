@@ -170,19 +170,23 @@ the same nonce.
 - The signer holds the ceiling too, per chain, in its configuration: a
   trade whose fees exceed it is refused, so a compromised app cannot burn
   the wallet's gas through the retries. The ceiling does not apply to a way
-  out, which must sign whatever the chain's fees are. (The signer's own
-  ceiling is the reviewer's addition to the owner's rule.)
-- **Open, from the review of the core (2026-12-10), for the owner.** A
-  ceiling on the fee per unit of gas does not bound what a transaction can
-  pay: the gas limit is the engine's to set as well, and a way out has no
-  ceiling at all. So a compromised app can still spend the wallet's native
-  coin on fees, with a trade that carries a huge gas limit or a cancel that
-  carries a huge fee. Tokens and stablecoins are not touched by this; the
-  native coin is, and that includes proceeds if sales are made into ether.
-  Proposed: for a trade, a cap on the gas limit beside the ceiling, per
-  chain, and the fees counted in the rolling budget of section 6; for a way
-  out, either its own higher ceiling and gas cap, with break-glass beyond
-  it, or no bound, with this recorded as a residual.
+  out. (The signer's own ceiling was the reviewer's addition; the owner
+  agreed to it on 2026-12-10.)
+- **What the ceiling must cover** (found in the review of the core,
+  2026-12-10). A ceiling on the fee per unit of gas does not bound what a
+  transaction can pay: the gas limit is the engine's to set as well. So a
+  trade also has a cap on its gas limit, per chain, and the fees it can pay
+  count in the rolling budget of section 6.
+- **A way out's fees: proposed, for the owner to confirm.** Without any
+  bound, a compromised app can spend the wallet's native coin on fees in
+  one transaction, with a cancel that carries a huge fee. Tokens and
+  stablecoins are not touched; the native coin is, and that includes
+  proceeds if sales are made into ether. Proposed: a way out has its own
+  ceiling and gas cap, set well above the trade's, in the configuration.
+  It is a fixed number read at start, not a figure computed from prices,
+  which is the kind of check the owner accepts on a way out (below). Past
+  it, the owner signs with break-glass or uses the seed. The other choice
+  is no bound, with the native coin recorded as a residual.
 
 **The chain counts the nonces, not the ledger.** The engine picks each
 nonce from the chain. The ledger is not a counter: it only records which
@@ -201,10 +205,27 @@ the wallet's funds" above everything else, and says a way out needs no
 chain read. So a way out (section 6) is recognised first and signed without
 consulting the ledger, the chain or Firestore: it signs when Firestore is
 unreachable, and at a nonce a stuck trade holds, which it then replaces.
-Signing a way out twice only moves more of the wallet to the owner's own
-listed address. (That the ledger, too, is left out is the reviewer's
-reading of D26, put to the owner on 2026-12-10.) The rules below apply to
-approvals and swaps.
+The rules below apply to approvals and swaps.
+
+*What the owner meant by "nothing stops the way out"* (2026-12-10): the
+risk controls, which are computed from outside input such as prices and
+carry complex logic. A simple check is not excluded, and the owner asked
+whether the nonce check could then bind a way out too. The reviewer's
+answer, for the owner to confirm: it is left out for two reasons that are
+not about its complexity.
+
+- It would protect nothing. The rule exists so that a trade does not run
+  twice. A way out signed twice sends more of the wallet to the owner's own
+  listed address, resets an approval that is already zero, or cancels
+  again.
+- It would add two things that can be down. The ledger is Firestore and
+  the nonce comes from a node; with the check, a way out would be refused
+  whenever either cannot be reached. And the check as written would refuse
+  the cancel itself, which by design takes a nonce a trade holds.
+
+What does bind a way out is what the signer holds by itself: the caller
+check, the destination list, the exact shape of the calldata, and the fee
+bound proposed above.
 
 One Firestore document per (account, chain, nonce), created with the
 precondition "must not exist", which Firestore applies atomically. It holds
@@ -360,6 +381,14 @@ the owner's own cloud identity was proposed in review and not taken.
   it afterwards, and the import endpoints refuse once the account has a
   key. (A release to other users needs a standing permission and its own
   rules: that is the ADR the roadmap already asks for.)
+- **The creation flow has the owner back the seed up** (owner,
+  2026-12-10): after the seed is shown, the screen asks for some of its
+  words again before the wrapped key is sent, as wallets do. So there is
+  always a way to take the funds out through another wallet app, whatever
+  happens to the signer, the cloud project or this app. Using it puts the
+  key in that app's software: from then on the wallet is no longer held by
+  the HSM alone, so it is a last resort, after which the funds are moved to
+  a new wallet.
 - **The owner checks the address before funding it:** the address the signer
   reports must be the one the seed gives in an ordinary wallet, and the
   first manual test of phase 2 is a small round trip in and out (D26).
