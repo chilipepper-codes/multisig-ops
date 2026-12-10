@@ -9,17 +9,23 @@
 //   2. its deadline is ahead, and at most an hour away (README, "Choices");
 //   3. the intents before it are exactly the approvals it calls for
 //      (approvals.ts), or there are none;
-//   4. the five cases of section 6:
-//      - a listed token against its listed pool's other asset: the minimum
-//        out is at least the signer's quote from that pool, less the token's
-//        tolerance;
-//      - a listed token against anything else: refused;
-//      - an unlisted token bought with a reserve asset: its dollar value is
-//        charged to the budget, which the ledger checks and debits in the
-//        same commit as the claims (rules/budget.ts);
-//      - an unlisted token sold for a reserve asset: the minimum out is above
-//        zero;
-//      - an unlisted token for an unlisted token: refused.
+//   4. the cases of section 6, in this order (with its paragraph "A reserve
+//      asset that is also listed"):
+//      a. a listed token against its listed pool's other asset: the minimum
+//         out is at least the signer's quote from that pool, less the
+//         token's tolerance. When both sides are listed, each must be the
+//         other's pool side (README, "Choices"), or it is refused;
+//      b. otherwise, a listed token that is not a reserve asset, on either
+//         side, whatever is on the other: refused;
+//      c. otherwise only reserve assets (listed or not) and unlisted tokens
+//         are left, and the reserve rules apply, in this order:
+//         - the token in is a reserve asset: a buy, whatever comes out; its
+//           dollar value is charged to the budget, which the ledger checks
+//           and debits in the same commit as the claims (rules/budget.ts).
+//           A reserve asset in is never "a sale for a reserve asset";
+//         - the token out is a reserve asset: a sale, whose minimum out is
+//           above zero;
+//         - neither: an unlisted token for an unlisted token, refused.
 // A check that cannot run (the chain, the quote) refuses this trade only.
 
 import type { Address } from "viem";
@@ -81,12 +87,15 @@ export class TradingWalletPolicy implements AccountPolicy {
     const listedIn = findListed(trade, swap.tokenIn);
     const listedOut = findListed(trade, swap.tokenOut);
 
-    if (listedIn !== undefined || listedOut !== undefined) {
+    // a. A listed token against its listed pool's other asset.
+    const pairsIn = listedIn !== undefined && listedIn.otherAsset === swap.tokenOut;
+    const pairsOut = listedOut !== undefined && listedOut.otherAsset === swap.tokenIn;
+    if (pairsIn || pairsOut) {
       // Both listed: only when each is the other's pool side (README, "Choices").
-      const pairsIn = listedIn === undefined || listedIn.otherAsset === swap.tokenOut;
-      const pairsOut = listedOut === undefined || listedOut.otherAsset === swap.tokenIn;
-      if (!pairsIn || !pairsOut) return refuse("listed-token-against-other-asset");
-      const listed = (listedIn ?? listedOut) as ListedToken;
+      if (listedIn !== undefined && listedOut !== undefined && !(pairsIn && pairsOut)) {
+        return refuse("listed-token-against-other-asset");
+      }
+      const listed = (pairsIn ? listedIn : listedOut) as ListedToken;
       const quote = await quoteListedPool(this.chain, chainId, listed, swap.tokenIn, swap.amountIn);
       const floor = quoteFloor(quote, listed.toleranceBps);
       if (swap.minimumOut < floor) {
@@ -95,12 +104,19 @@ export class TradingWalletPolicy implements AccountPolicy {
       return { result: "allowed" };
     }
 
+    // b. A listed token that is not a reserve asset, against anything else.
     const reserveIn = findReserve(trade, swap.tokenIn);
+    const reserveOut = findReserve(trade, swap.tokenOut);
+    if ((listedIn !== undefined && reserveIn === undefined) || (listedOut !== undefined && reserveOut === undefined)) {
+      return refuse("listed-token-against-other-asset");
+    }
+
+    // c. The reserve rules: a reserve asset in is a buy, before anything else.
     if (reserveIn !== undefined) {
       const microDollars = await microDollarsOf(this.chain, chainId, trade, reserveIn, swap.amountIn);
       return { result: "allowed", budgetDebit: { microDollars, budget: trade.budget } };
     }
-    if (findReserve(trade, swap.tokenOut) !== undefined) {
+    if (reserveOut !== undefined) {
       return swap.minimumOut > 0n ? { result: "allowed" } : refuse("sale-minimum-zero");
     }
     return refuse("unlisted-against-unlisted");

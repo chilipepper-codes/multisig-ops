@@ -9,6 +9,7 @@ import type { Intent } from "../src/intent.js";
 import { ATTEMPT_INDEX, attemptIndexId } from "../src/ledger/records.js";
 import { RULES, type Refusal, type Rule } from "../src/refusal.js";
 import {
+  AERO_TOKEN,
   CHAIN,
   FEE_CEILING,
   harness,
@@ -72,7 +73,7 @@ const serviceCases: Partial<Record<Rule, ServiceCase>> = {
   },
   "deadline-out-of-range": { policy: "real", intents: [v2Swap({}, {}, NOW_SECONDS)] },
   "listed-token-below-quote": { policy: "real", intents: [v2Swap({ amountOutMin: 2_000n * 10n ** 6n })] },
-  "listed-token-against-other-asset": { policy: "real", intents: [v2Swap({ path: [WETH, MEME] })] },
+  "listed-token-against-other-asset": { policy: "real", intents: [v2Swap({ path: [AERO_TOKEN, MEME] })] },
   "unlisted-against-unlisted": { policy: "real", intents: [v2Swap({ path: [MEME, OTHER_MEME] })] },
   "sale-minimum-zero": { policy: "real", intents: [v2Swap({ path: [MEME, USDC], amountOutMin: 0n })] },
   "budget-exceeded": { policy: "real", intents: [v2Swap({ path: [USDC, MEME], amountIn: 1_001n * 10n ** 6n })] },

@@ -14,6 +14,7 @@ import {
   AERO_ROUTER,
   AERO_TOKEN,
   CHAIN,
+  DAI,
   DESTINATION,
   harness,
   HOOKED,
@@ -29,6 +30,7 @@ import {
   USDC,
   WALLET,
   WETH,
+  WETH_USDC_PAIR,
   type Harness,
 } from "./support/harness.js";
 import {
@@ -192,11 +194,11 @@ describe("a listed token against its pool's other asset", () => {
 
 describe("a listed token against anything else", () => {
   it.each([
-    ["an unlisted token", [WETH, MEME]],
-    ["an unlisted token, bought", [MEME, WETH]],
+    ["an unlisted token", [AERO_TOKEN, MEME]],
+    ["an unlisted token, bought", [MEME, AERO_TOKEN]],
     ["another listed token", [WETH, AERO_TOKEN]],
-    ["a reserve asset that is not its pool's other side", [AERO_TOKEN, WETH]],
-  ] as const)("is refused: %s", async (_name, path) => {
+    ["a listed-and-reserve ether that is not its pool's other side", [AERO_TOKEN, WETH]],
+  ] as const)("is refused when the listed token is not a reserve asset: %s", async (_name, path) => {
     const h = await harness();
     expect(await sign(h, [swap(v2(path, 1_000n, 1n))])).toMatchObject({ rule: "listed-token-against-other-asset" });
     expect(h.caller.calls).toBe(0);
@@ -217,6 +219,100 @@ describe("a listed token against anything else", () => {
     const intent = swap(v2([WETH, USDC], ETHER, WETH_SALE_FLOOR));
     expect(await policy.classifyTrades([intent], account, bothListed(WETH))).toEqual({ result: "allowed" });
     expect(await policy.classifyTrades([intent], account, bothListed(MEME))).toMatchObject({ rule: "listed-token-against-other-asset" });
+  });
+});
+
+/**
+ * ADR-003 section 6, "A reserve asset that is also listed": ether is listed
+ * (it is valued through its pool) and a reserve asset. Against its pool's
+ * other asset it is held to the quote; against anything else the reserve
+ * rules apply, a reserve asset in always being a buy.
+ */
+describe("a reserve asset that is also listed", () => {
+  const account = TEST_CONFIG.accounts[0];
+  if (account === undefined) throw new Error("no account");
+  const baseChain = account.chains[0] as ChainConfig;
+  /** The test chain with DAI as a second stablecoin reserve, on no list. */
+  const withDai: ChainConfig = {
+    ...baseChain,
+    trade: { ...baseChain.trade, reserveAssets: [...baseChain.trade.reserveAssets, { token: DAI, kind: "dollar-stablecoin", decimals: 18 }] },
+  };
+  const classify = (caller: FakeChainCaller, intent: Intent, chain: ChainConfig = withDai) =>
+    new TradingWalletPolicy(caller, () => NOW).classifyTrades([intent], account, chain);
+  /** 0.1 WETH sells for 299.07 USDC in the fake pair. */
+  const TENTH_ETHER_DOLLARS = 299_070_182n;
+
+  it("listed-and-reserve ether in, an unlisted token out: a buy, debited its dollar value through its pool", async () => {
+    const h = await harness();
+    expect(await sign(h, [swap(v2([WETH, MEME], ETHER / 10n, 1n))])).toMatchObject({ result: "signed" });
+    expect(debits(h).map((d) => d.microDollars)).toEqual([TENTH_ETHER_DOLLARS]);
+  });
+
+  it("listed-and-reserve ether in: refused when its dollar value cannot be read", async () => {
+    const h = await harness();
+    h.caller.fails = true;
+    expect(await sign(h, [swap(v2([WETH, MEME], ETHER / 10n, 1n))])).toMatchObject({ rule: "quote-unavailable" });
+    expect(debits(h)).toEqual([]);
+    expect(h.key.signCalls).toBe(0);
+  });
+
+  it("an unlisted token in, listed-and-reserve ether out: a sale, passed on a minimum above zero, refused at zero", async () => {
+    const h = await harness();
+    expect(await sign(h, [swap(v2([MEME, WETH], 5n, 0n))])).toMatchObject({ rule: "sale-minimum-zero" });
+    expect(await sign(h, [swap(v2([MEME, WETH], 5n, 1n), { attemptId: "b" })])).toMatchObject({ result: "signed" });
+    expect(h.caller.calls).toBe(0);
+    expect(debits(h)).toEqual([]);
+  });
+
+  it("ether in, its pool's stablecoin out: still the quote floor, and no debit", async () => {
+    const h = await harness();
+    expect(await sign(h, [swap(v2([WETH, USDC], ETHER, WETH_SALE_FLOOR - 1n))])).toMatchObject({ rule: "listed-token-below-quote" });
+    expect(await sign(h, [swap(v2([WETH, USDC], ETHER, WETH_SALE_FLOOR), { attemptId: "b" })])).toMatchObject({ result: "signed" });
+    expect(debits(h)).toEqual([]);
+  });
+
+  it("ether in, a reserve stablecoin that is not its pool's other side out: a debit", async () => {
+    expect(await classify(new FakeChainCaller(), swap(v2([WETH, DAI], ETHER / 10n, 1n)))).toEqual({
+      result: "allowed",
+      budgetDebit: { microDollars: TENTH_ETHER_DOLLARS, budget: withDai.trade.budget },
+    });
+  });
+
+  it("that stablecoin in, ether out: a debit, and not allowed as a sale", async () => {
+    // 100 DAI at par; a sale for a reserve asset would carry no debit.
+    expect(await classify(new FakeChainCaller(), swap(v2([DAI, WETH], 100n * ETHER, 1n)))).toEqual({
+      result: "allowed",
+      budgetDebit: { microDollars: 100n * USD, budget: withDai.trade.budget },
+    });
+  });
+
+  it("a listed token that is not a reserve asset: refused against ether that is not its pool's side, and against an unlisted token", async () => {
+    const h = await harness();
+    for (const [path, attemptId] of [
+      [[AERO_TOKEN, WETH], "a"],
+      [[WETH, AERO_TOKEN], "b"],
+      [[AERO_TOKEN, MEME], "c"],
+      [[MEME, AERO_TOKEN], "d"],
+    ] as const) {
+      expect(await sign(h, [swap(v2(path, 1_000n, 1n), { attemptId })])).toMatchObject({ rule: "listed-token-against-other-asset" });
+    }
+    expect(h.caller.calls).toBe(0);
+  });
+
+  it("wrapped ether and the native coin both ether reserves, only wrapped ether listed: the native coin buys with a debit too", async () => {
+    const h = await harness();
+    const data = execute("0x10", [v4Input({ currency0: NATIVE, currency1: MEME, zeroForOne: true, amountIn: ETHER / 10n, amountOutMinimum: 1n })]);
+    expect(await sign(h, [swap(data, { value: ETHER / 10n })])).toMatchObject({ result: "signed" });
+    expect(debits(h).map((d) => d.microDollars)).toEqual([TENTH_ETHER_DOLLARS]);
+  });
+
+  it("a listed token whose pool's other side is listed ether: refused, both being listed (README, Choices; with the owner)", async () => {
+    // MEME listed against WETH; WETH is listed against USDC, so each is not the other's pool side.
+    const memeListed = { token: MEME, otherAsset: WETH, pool: { kind: "uniswap-v2", pair: WETH_USDC_PAIR }, toleranceBps: 100 } as const;
+    const chain: ChainConfig = { ...baseChain, trade: { ...baseChain.trade, listedTokens: [...baseChain.trade.listedTokens, memeListed] } };
+    const caller = new FakeChainCaller();
+    expect(await classify(caller, swap(v2([WETH, MEME], ETHER / 10n, 1n)), chain)).toMatchObject({ rule: "listed-token-against-other-asset" });
+    expect(await classify(caller, swap(v2([MEME, WETH], 1_000n, 1n)), chain)).toMatchObject({ rule: "listed-token-against-other-asset" });
   });
 });
 

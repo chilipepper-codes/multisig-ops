@@ -5,7 +5,7 @@ import { decodeFunctionData, encodeAbiParameters, getAddress, parseAbi, type Add
 import type { ChainCaller } from "../../src/chain/chain-caller.js";
 import type { ChainNonceReader } from "../../src/chain/nonce-reader.js";
 import { refuse, type Refusal } from "../../src/refusal.js";
-import { AERO_POOL, AERO_TOKEN, USDC, V4_QUOTER, WETH, WETH_USDC_PAIR } from "./intents.js";
+import { AERO_POOL, AERO_TOKEN, DAI, USDC, V4_QUOTER, WETH, WETH_USDC_PAIR } from "./intents.js";
 
 export class FakeChain implements ChainNonceReader {
   reads = 0;
@@ -43,6 +43,7 @@ export class FakeChainCaller implements ChainCaller {
   /** The pair's reserves: USDC (token0), then WETH (token1). */
   reserves: [bigint, bigint] = [3_000_000n * 10n ** 6n, 1_000n * 10n ** 18n];
   usdcDecimals = 6;
+  daiDecimals = 18;
   /** What the Aerodrome pool and the v4 quoter give for an amount in. */
   aerodromeOut = (amountIn: bigint, tokenIn: Address): bigint => (tokenIn === USDC ? amountIn * 2n : amountIn / 2n);
   v4Out = (amountIn: bigint, zeroForOne: boolean): bigint => (zeroForOne ? amountIn * 5n : amountIn / 5n);
@@ -80,6 +81,7 @@ export class FakeChainCaller implements ChainCaller {
       }
     }
     if (to === USDC) return encodeAbiParameters([{ type: "uint8" }], [this.usdcDecimals]);
+    if (to === DAI) return encodeAbiParameters([{ type: "uint8" }], [this.daiDecimals]);
     return undefined;
   }
 }

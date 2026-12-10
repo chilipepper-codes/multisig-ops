@@ -22,8 +22,10 @@ merges.
   read by that router's strict template (section 7), with its exact
   approvals bundled before it or none; a listed token against its pool's
   other asset at no less than the quote minus the token's tolerance; a buy
-  of an unlisted token with a reserve asset within the rolling budget; a
-  sale of an unlisted token for a reserve asset with a minimum above zero.
+  with a reserve asset within the rolling budget; a sale of an unlisted
+  token for a reserve asset with a minimum above zero. A reserve asset that
+  is also listed (ether) follows the reserve rules against anything but its
+  pool's other asset (choice 19).
   Anything else is refused, naming its rule. A quote that cannot be read
   refuses that trade only (`quote-unavailable`).
 - Templates: Universal Router 2.1.2 exact-in through v2, v3 and v4 pools
@@ -214,11 +216,26 @@ Where ADR-003 is silent, the more conservative reading was taken.
     another amount or spender, is refused (`approval-not-for-its-swap`).
 18. **Two listed tokens** may trade only when each is the other's pool side;
     otherwise the trade is refused. The quote uses the token sold's pool.
-19. **WETH is listed** (ether is valued through its pool), so a trade of
-    WETH against an unlisted token is "a listed token against anything else"
-    and refused; buying or selling an unlisted token goes through the native
-    coin or a stablecoin. The native coin and WETH are distinct tokens.
-20. **A buy is a reserve asset in**, whatever comes out: it is debited.
+    A consequence: a listed token whose pool's other side is ether, where
+    ether is itself listed against a stablecoin, is refused against ether
+    (with the owner).
+19. **A reserve asset that is also listed** (ADR-003 section 6, clarified
+    2026-12-10). Ether is listed, since it is valued through its own pool,
+    and it is a reserve asset. The cases run in this order:
+    1. a listed token against its listed pool's other asset: the quote
+       floor (ether against its pool's stablecoin included);
+    2. otherwise, a listed token that is not a reserve asset, on either
+       side: refused (`listed-token-against-other-asset`);
+    3. otherwise the reserve rules: a reserve asset in is a buy, debited at
+       its dollar value, whatever comes out (ether for an unlisted token, a
+       stablecoin for ether that is not its pool's side, ether for a
+       stablecoin that is not its pool's side); else a reserve asset out is
+       a sale with a minimum above zero; else `unlisted-against-unlisted`.
+
+    The native coin and WETH are distinct tokens; either may be the listed
+    one, and the other is then a plain reserve asset.
+20. **A buy is a reserve asset in**, whatever comes out: it is debited, and
+    never read as a sale for a reserve asset.
 21. **Ether is valued at its sale quote** through the configured pool, which
     understates it by the pool's fee and impact; a stablecoin at par, rounded
     up to the micro-dollar, its decimals checked on chain.
