@@ -26,6 +26,8 @@ export const RULES = {
     "This wallet has signed as many ways out on this chain in the last hour as its configuration allows. Send it again once the next one is free; until then, sign it with the break-glass script from your own cloud identity, or restore the wallet from its seed.",
 
   // The trading wallet's policy (section 6).
+  "approval-reset-unknown-spender":
+    "An approval is set back to zero only for a spender this signer knows on this chain: a listed router, its Permit2, or a spender kept for revoking only. Revoke it where it was made (the seed, in another wallet), or with the break-glass script from your own cloud identity.",
   "not-a-wallet-transaction":
     "Not a transaction this wallet signs: only a way out, an exact approval with the swap it serves, or a swap through a listed router.",
   "approval-not-for-its-swap":

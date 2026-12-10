@@ -158,7 +158,13 @@ export class SignerService {
     const policy = this.parts.policyFor(account);
 
     // A way out is recognised first, and nothing after this line applies to it.
-    const wayOuts = intents.map((intent) => policy.recogniseWayOut(intent, account, chain));
+    // An intent with a way out's shape that the table refuses is refused here.
+    const wayOuts: (WayOutKind | undefined)[] = [];
+    for (const intent of intents) {
+      const recognised = policy.recogniseWayOut(intent, account, chain);
+      if (isRefusal(recognised)) return recognised;
+      wayOuts.push(recognised);
+    }
     if (intents.length === 1 && wayOuts[0] !== undefined) {
       const intent = intents[0] as Intent;
       // The way out's own fee bound: configuration only, no price, no ledger, no chain.

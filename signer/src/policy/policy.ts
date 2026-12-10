@@ -25,8 +25,13 @@ export interface TradesAllowed {
 }
 
 export interface AccountPolicy {
-  /** Section 6's first table, or undefined when the intent is not a way out. */
-  recogniseWayOut(intent: Intent, account: AccountConfig, chain: ChainConfig): WayOutKind | undefined;
+  /**
+   * Section 6's first table, or undefined when the intent is not a way out.
+   * A refusal when it has a way out's shape that the table refuses (an
+   * approval reset for a spender the signer does not know): it is decided
+   * from the configuration alone, and never goes on to the trade rules.
+   */
+  recogniseWayOut(intent: Intent, account: AccountConfig, chain: ChainConfig): WayOutKind | Refusal | undefined;
 
   /**
    * One trade, or a bundle (an approval with the swap it serves), none of
