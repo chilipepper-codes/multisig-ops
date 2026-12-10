@@ -20,5 +20,5 @@
     "forceConsistentCasingInFileNames": true,
     "noEmit": true
   },
-  "include": ["src", "test", "vitest.config.ts", "eslint.config.js"]
+  "include": ["src", "test", "scripts", "vitest.config.ts", "vitest.capture.config.ts", "eslint.config.js"]
 }

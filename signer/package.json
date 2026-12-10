@@ -15,7 +15,8 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "gate": "pnpm lint && pnpm typecheck && pnpm test:coverage && pnpm build",
-    "start": "node dist/main.js"
+    "start": "node dist/main.js",
+    "capture": "vitest run --config vitest.capture.config.ts"
   },
   "dependencies": {
     "viem": "2.58.6"
