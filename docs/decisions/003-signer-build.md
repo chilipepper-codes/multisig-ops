@@ -20,22 +20,21 @@ built, and nothing in it changes those rules.
   its result.
 - **Four choices** (2026-12-04):
   1. TypeScript on Node, as a Cloud Run service, with a deliberately small
-     dependency tree. Cloud Run is the owner's; the language is the
-     reviewer's recommendation after the owner's question, to confirm.
+     dependency tree (owner: Cloud Run, 2026-12-04; the language and the
+     single runtime dependency, 2026-12-10).
   2. Router calldata is read by strict templates, one per router, with a
-     fixed list of routers. No helper contract. The owner agreed while
-     taking the guard to stand behind it; it does not for this wallet
-     (section 7), so this too is to confirm.
+     fixed list of routers. No helper contract (owner, 2026-12-10,
+     knowing that no guard stands behind a template for this wallet,
+     section 7).
   3. The signer's state lives in Firestore, in the signer's own project
      (owner: Cloud SQL has no free tier).
   4. The live instance is deployed by the owner alone, from the owner's
      machine. No CI identity exists in that project (owner).
 - **Three pull requests**, each read by the owner before any merge
   ("Slices" below).
-- **Open with the owner**, each marked where it stands: the language and the
-  templates above; where the wallet is created (section 8); whether the
-  short-average check is built now (section 6); the Permit2 approvals
-  ("To verify at build").
+- **Open with the owner**, each marked where it stands: where the wallet is
+  created (section 8); the way out standing outside the never-send-twice
+  rules (section 5); the two refusals of token-to-token swaps (section 6).
 
 ## Context: the problems
 
@@ -210,7 +209,10 @@ start, and KMS.
 - **An approval** for the exact amount of one swap, to a listed router (or,
   where the router pulls through Permit2, to Permit2 and then from Permit2
   to the router, both as transactions). The approval is sent with the swap
-  it serves, as one bundle, and is signed only if that swap passes.
+  it serves, as one bundle, and is signed only if that swap passes. A TWAP
+  approves with every slice, never once for the order's whole amount
+  (owner, 2026-12-10): a standing approval for the whole order would tell
+  the chain what is about to be sold.
 - **A swap** through a listed router, whose calldata matches that router's
   template exactly, with the wallet as the recipient. Then:
   - *A listed token against its listed pool's other asset* (bought or
@@ -236,20 +238,18 @@ start, and KMS.
 the quote, the chain read, the ledger or a template cannot be read, the swap
 is refused with the reason, and every way out above still signs.
 
-**The quote is the pool's live price, not an average (open with the
-owner).** D26 calls this policy the guard's checks, mirrored. The guard
-pairs its floor with a band against the pool's short average (D3), which is
-what stops a pushed pool. A quote "at the latest block" does not: whoever
-controls the engine can push the listed pool, ask for the signature while
-the quote reflects the push, and trade back afterwards. ADR-014 records
-this for pools with no history. Two ways to stand:
-
-- *Recommended for phase 2:* record it as the residual for every listed
-  pool, and add the short-average check for v3-style pools (with ADR-002
-  D10's slot count) in a later release, when such a pool is first listed.
-  The first venues (Uniswap v4 on Robinhood Chain, Uniswap v2 and Aerodrome
-  on Base) keep no usable history, so the check would protect none of them.
-- *Or* build the short-average check now, in the second slice.
+**The quote is the pool's live price, not an average: an accepted
+residual** (owner, 2026-12-10). D26 calls this policy the guard's checks,
+mirrored. The guard pairs its floor with a band against the pool's short
+average (D3), which is what stops a pushed pool. A quote "at the latest
+block" does not: whoever controls the engine can push the listed pool, ask
+for the signature while the quote reflects the push, and trade back
+afterwards. ADR-014 records this for pools with no history; it holds for
+every listed pool. Phase 2 records it as the residual. The short-average
+check for v3-style pools (with ADR-002 D10's slot count) is added in a later
+release, when such a pool is first listed: the first venues (Uniswap v4 on
+Robinhood Chain, Uniswap v2 and Aerodrome on Base) keep no usable history,
+so it would protect none of them.
 
 ### 7. Router templates
 
@@ -444,12 +444,10 @@ read.
 - The Universal Router's command encoding for v2, v3 and v4 exact-in swaps
   and its Permit2 path, and Aerodrome's router, read from the deployed
   contracts on a fork. Nothing about them is taken from memory.
-- Whether three transactions a slice (two approvals and the swap) are
-  acceptable where a router pulls through Permit2, or whether the approval
-  to Permit2 is made once for the order's whole amount. The second widens
-  "an exact approval for one swap" and would be the owner's call. A signed
-  permit in the router's calldata is not an option: the signer signs no
-  typed data (section 3).
+- How many transactions a slice takes where a router pulls through Permit2
+  (expected: two approvals and the swap). The approval is made with every
+  slice whatever the count (section 6). A signed permit in the router's
+  calldata is not an option: the signer signs no typed data (section 3).
 - What an HSM key costs a month. Not read.
 
 ## Consequences
