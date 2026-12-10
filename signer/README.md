@@ -303,4 +303,7 @@ replacement raises the fee but is not debited again (section 5), so a fee
 debited per attempt misses the bumps; debiting gas times the ceiling up
 front consumes the budget with ordinary sales; and a sale "passes on the
 app's minimum", which a fee counted in an exhausted budget would refuse.
-The owner decides; the gas cap per chain (`tradeMaxGas`) is built.
+The owner decides; the gas cap per chain (`tradeMaxGas`) is built. ADR-003
+section 5 holds the proposal put to the owner (a fee allowance per window,
+counted in the native coin) and a second open point from the review:
+nothing bounds how many ways out are signed.
