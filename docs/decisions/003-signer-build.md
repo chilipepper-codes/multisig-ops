@@ -175,8 +175,20 @@ the same nonce.
 - **What the ceiling must cover** (found in the review of the core,
   2026-12-10). A ceiling on the fee per unit of gas does not bound what a
   transaction can pay: the gas limit is the engine's to set as well. So a
-  trade also has a cap on its gas limit, per chain, and the fees it can pay
-  count in the rolling budget of section 6.
+  trade also has a cap on its gas limit, per chain (built in slice 2). The
+  cap and the ceiling bound one transaction; they do not bound how many.
+- **Open: how many transactions' fees** (found in the build of slice 2,
+  2026-12-10; put to the owner). The first answer written here was that a
+  trade's fees count in the rolling budget of section 6. It cannot be built
+  that way: the budget is in dollars, so every trade would need ether's
+  price, a plain sale included, which today reads nothing; and a budget
+  used up by buys would then refuse the sales of what was bought, until
+  the window moves. Proposed instead: fees have their own allowance per
+  window, per chain, counted in the native coin and set in the
+  configuration. Each trade's transaction counts for its gas limit times
+  its maximum fee when it is first signed, a replacement for the increase,
+  in the same commit as the claim. No price is read, and a buy cannot
+  block a sale.
 - **A way out has its own fee bound** (owner, 2026-12-10). Without any
   bound, a compromised app could spend the wallet's native coin on fees in
   one transaction, with a cancel that carries a huge fee. Tokens and
@@ -186,6 +198,22 @@ the same nonce.
   configuration. It is a fixed number read at start, not a figure computed
   from prices, which is the kind of check the owner accepts on a way out
   (below). Past it, the owner signs with break-glass or uses the seed.
+- **Open: how many ways out** (found in the review of slice 2, 2026-12-10;
+  put to the owner). The bound above is per transaction. Nothing bounds
+  their number, and a way out reads no ledger, so none can be counted
+  there. A compromised app can ask for approval resets or token transfers
+  on a contract of its own that uses up the whole gas limit (the signer
+  cannot tell a token from any other contract), each paying the way out's
+  gas cap times its fee ceiling, one after another, until the native coin
+  is gone. The fees go to whoever builds the block: on Base and Robinhood
+  Chain the chain's own sequencer, so nobody gains and the loss is the
+  wallet's native coin; on Ethereum a block builder can be the attacker.
+  Tokens and stablecoins are not touched. Proposed: a count kept in the
+  signer's memory, a fixed number of ways out per hour per wallet, in the
+  configuration. It reads no ledger, no chain and no price, so it cannot
+  fail; past it, the owner signs with break-glass or uses the seed. A
+  restart of the service resets the count, and the service runs as one
+  instance.
 
 **The chain counts the nonces, not the ledger.** The engine picks each
 nonce from the chain. The ledger is not a counter: it only records which
@@ -321,6 +349,17 @@ break-glass.
     minimum, which must be above zero.
   - *An unlisted token swapped for another unlisted token*: refused, since
     what is spent cannot be valued. It goes through a reserve asset.
+
+  **A reserve asset that is also listed** (clarified in the review of
+  slice 2, 2026-12-10). Ether has to be listed, since it is valued through
+  its own listed pool, and it is a reserve asset. Against its pool's other
+  asset it is held to the quote, like any listed token. Against a token
+  that is not listed it is a reserve asset: spent, it is a buy that counts
+  against the budget, valued through its pool; received for an unlisted
+  token, it is that token's sale. The refusal of "a listed token against
+  anything else" holds for a listed token that is not a reserve asset,
+  whatever is on the other side. A reserve asset spent for another reserve
+  asset that is not its pool's other side also counts against the budget.
 
   Both refusals of a token against a token are kept (owner, 2026-12-10).
   The cost is two swaps where one would do. For a public release the app
