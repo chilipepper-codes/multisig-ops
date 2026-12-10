@@ -12,12 +12,13 @@ merges.
 - `POST /v1/sign`: one intent, or a bundle of up to three at consecutive
   nonces, signed whole or not at all.
 - `GET /v1/accounts/{account}`: the wallet's address and, per chain, its
-  destinations, fee bounds (for trades and for ways out), routers, listed
-  tokens and the budget left in the window (`null` when the ledger cannot
-  be read).
+  destinations, fee bounds (for trades and for ways out), the ways out
+  signed in the last hour and their limit, routers, listed tokens and the
+  budget left in the window (`null` when the ledger cannot be read).
 - Signs the **ways out** of section 6 (a native or token transfer to a
-  destination, an approval set back to zero, a cancel) for the trading
-  wallet, whatever the ledger and the chain say.
+  destination, an approval set back to zero for a spender it knows, a
+  cancel) for the trading wallet, whatever the ledger and the chain say, up
+  to `wayOutMaxPerHour` per wallet and chain in any rolling hour (choice 27).
 - Signs a **trade** only as section 6 allows it: a swap on a listed router,
   read by that router's strict template (section 7), with its exact
   approvals bundled before it or none; a listed token against its pool's
@@ -59,6 +60,7 @@ merges.
 | `src/quote/quote.ts` | A listed token's quote through its pool, on the signer's own node |
 | `src/quote/dollars.ts` | A reserve amount in micro-dollars (stablecoin at par, ether through its pool) |
 | `src/rules/budget.ts` | The rolling budget: what is spent in the window, the debit written with the claim |
+| `src/rules/way-out-count.ts` | The ways out per wallet and chain in the rolling hour, in memory |
 | `src/ledger/budget-record.ts` | The budget's ledger document |
 | `src/chain/json-rpc.ts` | The node endpoint: JSON-RPC with the chain id checked on every read |
 | `src/chain/chain-caller.ts` | `eth_call` at `latest`, behind an interface |
@@ -77,7 +79,7 @@ merges.
 | `src/google/*.ts` | CRC32C, the metadata server's access token, Google error bodies |
 | `config/test-instance.example.json` | An example configuration with anvil's addresses |
 | `test/` | Hermetic tests; `test/support/` holds the fakes, `test/fixtures/` the documented shapes and the real router transactions |
-| `test/fork/` | The templates proved on anvil loaded with committed states (`states/*.json.gz`) |
+| `test/fork/` | The templates proved on anvil loaded with committed states (`states/*.json.gz`), and the approval reset after each swap |
 | `scripts/capture.ts` | `pnpm capture`: how the router transactions and the fork states were captured |
 
 ## Running it
@@ -260,6 +262,41 @@ Where ADR-003 is silent, the more conservative reading was taken.
 26. **The Universal Router template reads the call, not the address**; the
     policy checks the target is the listed router of that chain, so another
     chain's router is `router-not-listed`.
+27. **Ways out are counted** (ADR-003 section 5; owner, 2026-12-10): at most
+    `wayOutMaxPerHour` (a whole number from 1 to 3,600; 100 in the example)
+    per wallet and chain in any rolling 3,600 seconds, in the service's
+    memory. Every kind counts; trades do not, and are not held to it.
+    - A slot is taken synchronously after the way out's fee bound and before
+      the key is asked, so requests at once cannot overshoot; it is given
+      back when no signature came of it (KMS refused or failed, or anything
+      threw). A way out refused for its fee bound, or sent inside a bundle,
+      takes none. Asking again for the same way out counts again: each
+      signature is one more transaction that can pay fees.
+    - A slot is free again exactly one hour after it was taken. Past the
+      limit, `way-out-count-reached` gives the time the next one is free and
+      the ways past it (break-glass, the seed), and one warning log entry,
+      `way-out-count-reached` (account, chain, nonce, kind, limit, free-at
+      time), is what the alert of section 11 reads.
+    - A way out is never in a bundle (choice 6), so slots are taken one at a
+      time.
+    - The accounts view gives, per chain,
+      `wayOutCount: { signedInLastHour, maxPerHour }`; `signedInLastHour`
+      includes a way out whose key request is still running.
+    - A restart empties the count, and two instances would each keep their
+      own: the service runs as one instance (slice 3 pins it).
+28. **The approval reset is a way out for known spenders only** (ADR-003
+    section 6; owner, 2026-12-10). `approve(spender, 0)` is the way out
+    `approval-to-zero` only when `spender` is, for that chain, a listed
+    router, the Permit2 a listed router names, or an address on the chain's
+    `revokeOnlySpenders`. Any other spender is refused from the
+    configuration alone, `approval-reset-unknown-spender`, whatever the
+    target and whether alone or in a bundle; it never reaches the trade
+    rules, which sign no approval of zero (the spender they build is a
+    router or its Permit2, a way out, refused inside a bundle).
+    `revokeOnlySpenders` (possibly empty) holds no zero address, no
+    duplicate, and no listed router or Permit2: a router taken off the list
+    is moved there, not copied, and listing it in both is refused at start
+    as a mistake.
 
 ## The quote
 
@@ -296,8 +333,6 @@ before the commit) and two buys sent at once.
 - Universal Router 2.0 and 2.2 on Base, which carry most of its traffic.
 - The short-average check against the quote.
 - An end-to-end run of the service itself on a fork.
-- Which spenders an approval reset is signed for (owner, pending; the seam
-  is marked in `src/policy/ways-out.ts`).
 - Fees counted in the budget: stopped, see below.
 
 ## Stopped: fees in the budget
@@ -309,5 +344,5 @@ front consumes the budget with ordinary sales; and a sale "passes on the
 app's minimum", which a fee counted in an exhausted budget would refuse.
 The owner decides; the gas cap per chain (`tradeMaxGas`) is built. ADR-003
 section 5 holds the proposal put to the owner (a fee allowance per window,
-counted in the native coin) and a second open point from the review:
-nothing bounds how many ways out are signed.
+counted in the native coin, or a count of trade transactions per hour).
+How many ways out are signed is bounded (choice 27).

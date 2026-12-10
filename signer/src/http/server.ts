@@ -2,8 +2,9 @@
 //   POST /v1/sign               one intent or a bundle in; signed transactions
 //                               or a refusal out
 //   GET  /v1/accounts/{account} the wallet's address, and per chain its
-//                               destinations, fee bounds, routers, listed
-//                               tokens and the budget left in the window
+//                               destinations, fee bounds, the ways out signed
+//                               in the last hour and their limit, routers,
+//                               listed tokens and the budget left in the window
 // Every call passes the caller check first. The import endpoints of
 // section 8 are a later slice.
 //

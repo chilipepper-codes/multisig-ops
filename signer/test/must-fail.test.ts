@@ -20,7 +20,9 @@ import {
   TOKEN,
   trade,
   TRADE_GAS_CAP,
+  UNKNOWN_SPENDER,
   WAY_OUT_FEE_CEILING,
+  WAY_OUT_MAX_PER_HOUR,
   waysOut,
   WALLET,
   USDC,
@@ -64,6 +66,10 @@ const serviceCases: Partial<Record<Rule, ServiceCase>> = {
   "bundle-attempts-not-distinct": { intents: [trade(), trade({ nonce: 8, data: "0x01" })] },
   "way-out-in-bundle": { intents: [trade(), { ...(waysOut(8).cancel as Intent) }] },
   // The trading wallet's policy (section 6).
+  "approval-reset-unknown-spender": {
+    policy: "real",
+    intents: [trade({ to: TOKEN, data: erc20Approve(UNKNOWN_SPENDER, 0n) })],
+  },
   "not-a-wallet-transaction": { policy: "real", intents: [trade({ to: TOKEN, data: "0x12345678" })] },
   "approval-not-for-its-swap": {
     policy: "real",
@@ -100,6 +106,12 @@ const serviceCases: Partial<Record<Rule, ServiceCase>> = {
   "gas-cap": { intents: [trade({ gas: TRADE_GAS_CAP + 1n })] },
   "way-out-fee-bound": {
     intents: [{ ...(waysOut(7).cancel as Intent), maxFeePerGas: WAY_OUT_FEE_CEILING + 1n }],
+  },
+  "way-out-count-reached": {
+    arrange: async (h) => {
+      for (let i = 0; i < WAY_OUT_MAX_PER_HOUR; i++) await signed(h, [waysOut(7).cancel as Intent]);
+    },
+    intents: [waysOut(7).cancel as Intent],
   },
   "nonce-held-by-another-trade": {
     arrange: (h) => signed(h, [trade()]),

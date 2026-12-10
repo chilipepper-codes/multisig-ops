@@ -103,7 +103,9 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    signer's own configuration, deployed by the owner. **No rule may
    strand the wallet's funds**: a transfer of any token to a listed
    destination, an approval set back to zero and the cancelling of a
-   stuck transaction are signed whatever the trading rules say, and a
+   stuck transaction are signed whatever the trading rules say, up to a
+   fixed number of ways out per hour, the reset only for a spender the
+   signer knows (ADR-003 sections 5 and 6; owner, 2026-12-10), and a
    break-glass script lets the owner sign with the key from their own
    cloud identity, without the service; it is rehearsed here, on the test
    key and once on the live wallet before it is funded. The wallet's key
@@ -137,6 +139,12 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
      signer's own node; the rolling budget debited in the claim's commit; a
      gas cap per chain and the ways out's own fee bound. Fees in the budget
      are stopped, for the owner (`signer/README.md`).
+   - **Built: the count of ways out and the known spenders** (owner,
+     2026-12-10). At most `wayOutMaxPerHour` ways out per wallet and chain
+     in a rolling hour, counted in the service's memory and returned by
+     `GET /v1/accounts/{account}` for the app to show; an approval reset
+     signed only for a listed router, its Permit2 or a spender kept for
+     revoking. How many trades' fees is still the owner's to decide.
    - **Next:** creation and operations (the import, break-glass, the Pulumi
      program, the runbook); the templates left for later in
      `signer/README.md`.

@@ -34,6 +34,8 @@ import {
   WALLET,
   WAY_OUT_FEE_CEILING,
   WAY_OUT_GAS_CAP,
+  WAY_OUT_MAX_PER_HOUR,
+  REVOKE_ONLY_SPENDER,
   WETH,
   WETH_USDC_PAIR,
 } from "./intents.js";
@@ -46,6 +48,7 @@ const FEE_BOUNDS = {
   tradeMaxGas: TRADE_GAS_CAP.toString(),
   wayOutMaxFeePerGasWei: WAY_OUT_FEE_CEILING.toString(),
   wayOutMaxGas: WAY_OUT_GAS_CAP.toString(),
+  wayOutMaxPerHour: WAY_OUT_MAX_PER_HOUR,
 };
 
 /** Chain 31337's trading configuration: both templates, three listed tokens, three reserve assets. */
@@ -103,6 +106,7 @@ export function testConfigJson(): Record<string, unknown> {
             name: "anvil",
             destinations: [DESTINATION],
             ...FEE_BOUNDS,
+            revokeOnlySpenders: [REVOKE_ONLY_SPENDER],
             ...tradeConfigJson(),
             nodeEndpointSecret: "signer-node-anvil",
           },
@@ -111,6 +115,8 @@ export function testConfigJson(): Record<string, unknown> {
             name: "base",
             destinations: [],
             ...FEE_BOUNDS,
+            // No router here: ROUTER is kept for revoking only, so its approvals can still be reset.
+            revokeOnlySpenders: [ROUTER],
             ...NO_TRADING,
             nodeEndpointSecret: "signer-node-base",
           },
@@ -143,7 +149,8 @@ export interface Harness {
   readonly server: Server;
 }
 
-export async function harness(policy?: AccountPolicy): Promise<Harness> {
+/** The service's clock is the harness's NOW unless a test moves it. */
+export async function harness(policy?: AccountPolicy, now: () => Date = () => NOW): Promise<Harness> {
   const key = new FakeKey(ANVIL_KEY_0, ANVIL_KEY_2);
   const store = new MemoryStore();
   const chain = new FakeChain();
@@ -158,7 +165,7 @@ export async function harness(policy?: AccountPolicy): Promise<Harness> {
     callers: fakeCallers,
     logger,
     ...(policy === undefined ? {} : { policyFor: () => policy }),
-    now: () => NOW,
+    now,
   });
   return { service, key, store, chain, caller, logger, server };
 }

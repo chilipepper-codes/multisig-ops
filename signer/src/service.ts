@@ -5,8 +5,9 @@
 //   1. the request's shape: the bundle rules, a known account and chain,
 //      fees an EIP-1559 transaction can carry;
 //   2. a way out, recognised first: held to its own fee bound (configuration
-//      only), then signed with the key alone, without the ledger, the chain or
-//      the trade rules; recorded afterwards if the ledger can be reached
+//      only) and to the count of ways out per hour (the service's own memory),
+//      then signed with the key alone, without the ledger, the chain or the
+//      trade rules; recorded afterwards if the ledger can be reached
 //      (sections 5 and 6, D26);
 //   3. otherwise trades: the account's policy, the fee ceiling and gas cap, then the
 //      never-send-twice rules, which claim the nonces before the key is asked
@@ -24,6 +25,7 @@ import type { AccountPolicy, WayOutKind } from "./policy/policy.js";
 import { isRefusal, refuse, type Refusal } from "./refusal.js";
 import type { NeverSendTwice } from "./rules/never-send-twice.js";
 import { leftInWindow, readBudget } from "./rules/budget.js";
+import { WayOutCount } from "./rules/way-out-count.js";
 import type { ListedToken, RouterConfig } from "./trade-config.js";
 import type { SigningKey } from "./kms/signing-key.js";
 import {
@@ -54,6 +56,8 @@ export interface AccountView {
     readonly tradeMaxGas: string;
     readonly wayOutMaxFeePerGasWei: string;
     readonly wayOutMaxGas: string;
+    /** Ways out signed (or being signed) on this chain in the last hour, and the limit (section 5). */
+    readonly wayOutCount: { readonly signedInLastHour: number; readonly maxPerHour: number };
     readonly routers: readonly RouterConfig[];
     readonly listedTokens: readonly {
       readonly token: Address;
@@ -83,7 +87,12 @@ export interface ServiceParts {
 }
 
 export class SignerService {
-  constructor(private readonly parts: ServiceParts) {}
+  /** Ways out per wallet and chain in the rolling hour: in memory, so a restart empties it (section 5). */
+  private readonly wayOutCount: WayOutCount;
+
+  constructor(private readonly parts: ServiceParts) {
+    this.wayOutCount = new WayOutCount(parts.now);
+  }
 
   async sign(intents: readonly Intent[]): Promise<Signed | Refusal> {
     const outcome = await this.signOrRefuse(intents);
@@ -117,6 +126,10 @@ export class SignerService {
         tradeMaxGas: chain.tradeMaxGas.toString(),
         wayOutMaxFeePerGasWei: chain.wayOutMaxFeePerGasWei.toString(),
         wayOutMaxGas: chain.wayOutMaxGas.toString(),
+        wayOutCount: {
+          signedInLastHour: this.wayOutCount.inLastHour(account.address, chain.chainId),
+          maxPerHour: chain.wayOutMaxPerHour,
+        },
         routers: chain.trade.routers,
         listedTokens: chain.trade.listedTokens,
         budget: {
@@ -145,7 +158,13 @@ export class SignerService {
     const policy = this.parts.policyFor(account);
 
     // A way out is recognised first, and nothing after this line applies to it.
-    const wayOuts = intents.map((intent) => policy.recogniseWayOut(intent, account, chain));
+    // An intent with a way out's shape that the table refuses is refused here.
+    const wayOuts: (WayOutKind | undefined)[] = [];
+    for (const intent of intents) {
+      const recognised = policy.recogniseWayOut(intent, account, chain);
+      if (isRefusal(recognised)) return recognised;
+      wayOuts.push(recognised);
+    }
     if (intents.length === 1 && wayOuts[0] !== undefined) {
       const intent = intents[0] as Intent;
       // The way out's own fee bound: configuration only, no price, no ledger, no chain.
@@ -155,7 +174,7 @@ export class SignerService {
           `Bound: ${chain.wayOutMaxFeePerGasWei} wei per gas and ${chain.wayOutMaxGas} gas; asked: ${intent.maxFeePerGas} and ${intent.gas}.`,
         );
       }
-      return this.signWayOut(intent, wayOuts[0], account, key);
+      return this.signWayOut(intent, wayOuts[0], account, chain, key);
     }
     if (wayOuts.some((kind) => kind !== undefined)) return refuse("way-out-in-bundle");
 
@@ -216,11 +235,37 @@ export class SignerService {
   }
 
   /**
-   * Section 5: no ledger, no chain, no ceiling. Recorded afterwards if
-   * possible, within WAY_OUT_RECORD_BUDGET_MS, before the answer is sent.
+   * Section 5: no ledger, no chain, no ceiling. Counted: a slot is reserved
+   * before the key is asked and given back if no signature came of it.
+   * Recorded afterwards if possible, within WAY_OUT_RECORD_BUDGET_MS, before
+   * the answer is sent.
    */
-  private async signWayOut(intent: Intent, kind: WayOutKind, account: AccountConfig, key: SigningKey): Promise<Signed | Refusal> {
-    const signed = await this.askKey(key, account, intent);
+  private async signWayOut(
+    intent: Intent,
+    kind: WayOutKind,
+    account: AccountConfig,
+    chain: ChainConfig,
+    key: SigningKey,
+  ): Promise<Signed | Refusal> {
+    const slot = this.wayOutCount.reserve(account.address, chain.chainId, chain.wayOutMaxPerHour);
+    if ("freeAt" in slot) {
+      const freeAt = slot.freeAt.toISOString();
+      this.parts.logger.warn("way-out-count-reached", {
+        account: account.id,
+        chainId: chain.chainId,
+        nonce: intent.nonce,
+        kind,
+        maxPerHour: chain.wayOutMaxPerHour,
+        freeAt,
+      });
+      return refuse("way-out-count-reached", `Limit: ${chain.wayOutMaxPerHour} per hour; the next one is free at ${freeAt}.`);
+    }
+    let signed: SignedTransaction | Refusal | undefined;
+    try {
+      signed = await this.askKey(key, account, intent);
+    } finally {
+      if (signed === undefined || isRefusal(signed)) this.wayOutCount.release(slot);
+    }
     if (isRefusal(signed)) return signed;
     this.logSigned(`way-out:${kind}`, account, intent.chainId, intent.nonce, signed.hash);
     try {
