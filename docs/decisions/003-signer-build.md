@@ -172,6 +172,17 @@ the same nonce.
   the wallet's gas through the retries. The ceiling does not apply to a way
   out, which must sign whatever the chain's fees are. (The signer's own
   ceiling is the reviewer's addition to the owner's rule.)
+- **Open, from the review of the core (2026-12-10), for the owner.** A
+  ceiling on the fee per unit of gas does not bound what a transaction can
+  pay: the gas limit is the engine's to set as well, and a way out has no
+  ceiling at all. So a compromised app can still spend the wallet's native
+  coin on fees, with a trade that carries a huge gas limit or a cancel that
+  carries a huge fee. Tokens and stablecoins are not touched by this; the
+  native coin is, and that includes proceeds if sales are made into ether.
+  Proposed: for a trade, a cap on the gas limit beside the ceiling, per
+  chain, and the fees counted in the rolling budget of section 6; for a way
+  out, either its own higher ceiling and gas cap, with break-glass beyond
+  it, or no bound, with this recorded as a residual.
 
 **The chain counts the nonces, not the ledger.** The engine picks each
 nonce from the chain. The ledger is not a counter: it only records which
