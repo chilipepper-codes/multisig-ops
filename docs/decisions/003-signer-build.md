@@ -361,6 +361,13 @@ break-glass.
   whatever is on the other side. A reserve asset spent for another reserve
   asset that is not its pool's other side also counts against the budget.
 
+  **Two listed tokens** (same review). A trade is held to the quote when
+  one token's listed pool holds exactly this pair, even if the other token
+  is listed against something else: a token listed against ether trades
+  against ether on its own pool's quote, although ether's own pool is
+  against a stablecoin. Where each token is listed against the other, the
+  minimum must meet both pools' floors.
+
   Both refusals of a token against a token are kept (owner, 2026-12-10).
   The cost is two swaps where one would do. For a public release the app
   is to offer a token-to-token swap and cut it into two legs through a
