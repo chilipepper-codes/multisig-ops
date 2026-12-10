@@ -5,7 +5,7 @@ import { parseTransaction, recoverTransactionAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import { unsignedTransaction, type Intent } from "../src/intent.js";
-import { CONTENT_INDEX, contentIndexId, decodeClaim, encodeClaim, NONCE_CLAIMS, nonceClaimId, claimFromIntent } from "../src/ledger/records.js";
+import { ATTEMPT_INDEX, attemptIndexId, CONTENT_INDEX, contentIndexId, decodeClaim, encodeClaim, NONCE_CLAIMS, nonceClaimId, claimFromIntent } from "../src/ledger/records.js";
 import type { Signed } from "../src/service.js";
 import { transactionContentHash } from "../src/intent.js";
 import { ANVIL_KEY_0 } from "./support/anvil.js";
@@ -192,16 +192,35 @@ describe("one trade, one nonce", () => {
     expect(again.transactions[0]?.nonce).toBe(9);
     const index = h.store.documents.get(`${CONTENT_INDEX}/${contentIndexId(WALLET, CHAIN, transactionContentHash(trade()))}`);
     expect(index?.data).toEqual({ nonce: "9" });
-    // ... and the attempt itself may be resumed at a new nonce too.
-    h.chain.count = 10n;
-    expect((await sign(h, [trade({ nonce: 11 })])).transactions[0]?.nonce).toBe(11);
   });
 
-  it("refuses an attempt at a second nonce while the first is unconsumed, whatever its content", async () => {
+  it("never signs an attempt at a second nonce, consumed or not, whatever its content, without reading the chain", async () => {
+    // The signer cannot tell whether the attempt's own transaction consumed
+    // nonce 7: an engine that lost the answer and retried would swap twice.
+    for (const count of [7n, 8n, "fails" as const]) {
+      const h = await harness(testPolicy());
+      await sign(h, [trade()]);
+      h.chain.count = count;
+      expect(await h.service.sign([trade({ nonce: 8, data: "0x09" })])).toMatchObject({ rule: "attempt-at-another-nonce" });
+      expect(await h.service.sign([trade({ nonce: 8 })])).toMatchObject({ rule: "attempt-at-another-nonce" });
+      expect(h.chain.reads).toBe(0);
+    }
+  });
+
+  it("writes an attempt's index entry once, with \"must not exist\"", async () => {
     const h = await harness(testPolicy());
     await sign(h, [trade()]);
-    h.chain.count = 7n;
-    expect(await h.service.sign([trade({ nonce: 8, data: "0x09" })])).toMatchObject({ rule: "trade-at-another-nonce" });
+    const id = `${ATTEMPT_INDEX}/${attemptIndexId(WALLET, CHAIN, "attempt-1")}`;
+    const before = h.store.documents.get(id);
+    h.chain.count = 8n;
+    await sign(h, [trade({ attemptId: "attempt-2", nonce: 9 })]);
+    expect(h.store.documents.get(id)).toEqual(before);
+    // A concurrent claim of the same attempt at another nonce loses the commit.
+    const other = await harness(testPolicy());
+    other.store.beforeCommit = () => {
+      other.store.put(ATTEMPT_INDEX, attemptIndexId(WALLET, CHAIN, "attempt-1"), { nonce: "3" });
+    };
+    expect(await other.service.sign([trade()])).toMatchObject({ rule: "ledger-conflict" });
   });
 
   it("refuses the same transaction twice inside one bundle", async () => {

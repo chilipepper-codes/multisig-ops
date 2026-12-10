@@ -60,12 +60,19 @@ const serviceCases: Partial<Record<Rule, ServiceCase>> = {
     },
     intents: [trade({ attemptId: "attempt-2", nonce: 9 })],
   },
+  "attempt-at-another-nonce": {
+    arrange: async (h) => {
+      await signed(h, [trade()]);
+      h.chain.count = 8n; // nonce 7 consumed, perhaps by this very attempt
+    },
+    intents: [trade({ nonce: 8 })],
+  },
   "chain-nonce-unavailable": {
     arrange: async (h) => {
       await signed(h, [trade()]);
       h.chain.count = "fails";
     },
-    intents: [trade({ nonce: 9 })],
+    intents: [trade({ attemptId: "attempt-2", nonce: 9 })],
   },
   "ledger-unavailable": {
     arrange: (h) => {

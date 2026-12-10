@@ -5,10 +5,12 @@
 //       its attempt id, the intent's hash and fields, and the signed
 //       transaction once there is one.
 //   attempt-index/{address}-{chain}-{keccak(attempt id)}
+//       the one nonce an attempt was claimed at; created once, in the
+//       claim's commit, and never moved: an attempt is signed at one nonce.
 //   content-index/{address}-{chain}-{keccak(target, value, calldata)}
-//       the nonce an attempt, or a transaction's content, was last claimed
-//       at; written in the same commit as the claim, so that one trade is
-//       never claimed at two nonces at once (README, "Choices").
+//       the nonce a transaction's content was last claimed at; written in
+//       the claim's commit, moved only once the chain has consumed that
+//       nonce (README, "Choices").
 //   ways-out/{transaction hash}
 //       a way out, recorded after it is signed, when the ledger can be reached.
 

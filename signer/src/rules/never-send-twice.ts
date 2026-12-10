@@ -16,8 +16,13 @@
 //                 fees higher; the record is rewritten before the key is asked;
 //               - finds free nonces: the claims are created, all in one commit,
 //                 with the "must not exist" precondition, after checking that
-//                 no attempt and no transaction of the request is held at
-//                 another nonce the chain has not consumed;
+//                 - no attempt of the request is held at any other nonce,
+//                   consumed or not: the signer cannot tell whether the
+//                   attempt's own transaction consumed it, so a resumed trade
+//                   is a new attempt (section 5); no chain read is needed;
+//                 - no transaction of the request (target, calldata, value) is
+//                   held at another nonce the chain has not consumed; this is
+//                   the only reason to read the chain's nonce;
 //               - or refuses, naming the rule.
 //   (the caller asks the key for the transactions still unsigned)
 //   complete()  stores the signed transactions, in one commit, on records
@@ -149,19 +154,35 @@ export class NeverSendTwice {
       return refuse("trade-at-another-nonce", "The same transaction appears twice in this bundle.");
     }
 
-    // Where each attempt and each transaction was last claimed, if anywhere.
-    const indexes = intents.flatMap((intent, i) => [
-      { collection: ATTEMPT_INDEX, id: attemptIndexId(address, chainId, intent.attemptId), nonce: intent.nonce },
-      { collection: CONTENT_INDEX, id: contentIndexId(address, chainId, contentHashes[i] as Hex), nonce: intent.nonce },
-    ]);
-    const indexDocuments = await Promise.all(indexes.map((index) => this.store.get(index.collection, index.id)));
-
     const requestNonces = new Set(intents.map((intent) => intent.nonce));
-    const heldElsewhere: number[] = [];
-    for (const document of indexDocuments) {
+
+    // An attempt is claimed at one nonce, once: its index entry is written
+    // with "must not exist" and never moved.
+    const attemptIndexes = intents.map((intent) => ({
+      id: attemptIndexId(address, chainId, intent.attemptId),
+      nonce: intent.nonce,
+    }));
+    const attemptDocuments = await Promise.all(attemptIndexes.map((index) => this.store.get(ATTEMPT_INDEX, index.id)));
+    for (const [i, document] of attemptDocuments.entries()) {
       if (document === undefined) continue;
       const nonce = decodeIndex(document.data);
       // An index entry at one of these nonces, without its record, should not exist.
+      if (requestNonces.has(nonce)) return refuse("ledger-inconsistent", `An index points at nonce ${nonce}.`);
+      return refuse("attempt-at-another-nonce", `Attempt ${(intents[i] as Intent).attemptId} is held at nonce ${nonce}.`);
+    }
+
+    // Where each transaction was last claimed, if anywhere. The same
+    // transaction may be claimed again once the chain has consumed that nonce
+    // (two slices approving the same amount to the same router).
+    const contentIndexes = intents.map((intent, i) => ({
+      id: contentIndexId(address, chainId, contentHashes[i] as Hex),
+      nonce: intent.nonce,
+    }));
+    const contentDocuments = await Promise.all(contentIndexes.map((index) => this.store.get(CONTENT_INDEX, index.id)));
+    const heldElsewhere: number[] = [];
+    for (const document of contentDocuments) {
+      if (document === undefined) continue;
+      const nonce = decodeIndex(document.data);
       if (requestNonces.has(nonce)) return refuse("ledger-inconsistent", `An index points at nonce ${nonce}.`);
       heldElsewhere.push(nonce);
     }
@@ -188,10 +209,16 @@ export class NeverSendTwice {
         data: encodeClaim(record),
         precondition: { mustNotExist: true } as const,
       })),
-      ...indexes.map((index, i) => {
-        const existing = indexDocuments[i];
+      ...attemptIndexes.map((index) => ({
+        collection: ATTEMPT_INDEX,
+        id: index.id,
+        data: encodeIndex(index.nonce),
+        precondition: { mustNotExist: true } as const,
+      })),
+      ...contentIndexes.map((index, i) => {
+        const existing = contentDocuments[i];
         return {
-          collection: index.collection,
+          collection: CONTENT_INDEX,
           id: index.id,
           data: encodeIndex(index.nonce),
           precondition: existing === undefined ? ({ mustNotExist: true } as const) : { version: existing.version },

@@ -90,17 +90,24 @@ Where ADR-003 is silent, the more conservative reading was taken.
 2. **`{account}` is the account's configured id** (e.g. `trading`), not its
    address: the app asks for the address before it shows it. The ledger is
    keyed by the address, since nonces belong to the address on chain.
-3. **"The same trade" at two nonces** is read twice over: the same attempt
-   id, or the same transaction (target, calldata, value). Either one held at
-   a nonce the chain has not consumed refuses the second. Two index
-   documents, written in the claim's own commit, make this atomic.
-   A consequence the engine must expect: two slices approving the same
-   amount to the same router are the same transaction, so the second waits
-   until the first is mined.
+3. **One trade, one nonce** is read twice over.
+   - **An attempt id is signed at one nonce, ever.** One held at any other
+     nonce, consumed or not, is refused (`attempt-at-another-nonce`): the
+     signer cannot tell whether the attempt's own transaction consumed that
+     nonce, so an engine that lost the answer and retried at the next nonce
+     would otherwise trade twice. A trade resumed at a new nonce is a new
+     attempt (ADR-003 section 5). No chain read is needed for this. The
+     attempt's index document is created once, with "must not exist", in the
+     claim's own commit, and never moved.
+   - **The same transaction** (target, calldata, value) held at a nonce the
+     chain has not consumed refuses a second one (`trade-at-another-nonce`).
+     Its index document is written in the claim's commit and moves once the
+     chain has consumed the nonce. A consequence the engine must expect: two
+     slices approving the same amount to the same router are the same
+     transaction, so the second waits until the first is mined.
 4. **A nonce is consumed** when the account's transaction count at the
-   `latest` block is above it. The chain is read only when an attempt or a
-   transaction of the request is held at another nonce; a fresh trade needs
-   no chain read.
+   `latest` block is above it. The chain is read only when a transaction of
+   the request is held at another nonce; that is the only reason to read it.
 5. **A replacement** must raise both the maximum fee and the priority fee
    strictly, and keep the gas limit as well as the target, calldata and
    value. Only the latest version at a nonce is "the same intent": asking

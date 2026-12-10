@@ -31,6 +31,8 @@ export const RULES = {
     "A replacement must raise both the maximum fee and the priority fee of the transaction it replaces.",
   "bundle-nonce-already-claimed":
     "Some of this bundle's nonces are already held; a bundle is signed whole at free nonces, or again exactly as it was.",
+  "attempt-at-another-nonce":
+    "This attempt is already held at another nonce, and an attempt is signed at one nonce only; a trade resumed at a new nonce needs a new attempt id.",
   "trade-at-another-nonce":
     "This trade is already signed at another nonce that the chain has not consumed yet; it is not signed at a second one.",
   "chain-nonce-unavailable":
