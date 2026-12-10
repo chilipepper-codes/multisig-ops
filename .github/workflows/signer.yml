@@ -1,0 +1,42 @@
+name: Signer
+
+# The signer's gate (ADR-003): lint, typecheck, tests with coverage, build.
+# Runs on every push to a branch. It holds no secret and needs no network
+# beyond the package registry: the tests are hermetic (signer/test/setup.ts
+# makes any network call in a test fail).
+on:
+  push:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: signer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # pnpm at the version package.json names, through Node's own corepack.
+      - run: corepack enable
+
+      # The lockfile as committed; dependency install scripts are off (.npmrc).
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test:coverage
+      - run: pnpm build

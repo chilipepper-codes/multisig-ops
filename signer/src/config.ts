@@ -1,0 +1,163 @@
+// The instance's configuration: one JSON file per instance in this repository,
+// validated at startup (ADR-003 section 9). The service refuses to start on an
+// unknown field, a missing one, or (in start.ts) an account whose configured
+// address is not the one its key gives.
+//
+// This release reads only what the core needs. The trading policy's fields of
+// section 9 (routers, listed tokens, reserve assets, the budget) come with it,
+// in the next slice; until then they are unknown fields and refused.
+
+import type { Address } from "viem";
+import {
+  address,
+  asArray,
+  asObject,
+  decimal,
+  exactFields,
+  InvalidInput,
+  matching,
+  MAX_UINT256,
+  safeInteger,
+} from "./strict-json.js";
+
+/** The account kinds this release knows. Phase 6 adds the Safe's app key. */
+export const ACCOUNT_KINDS = ["trading-wallet"] as const;
+export type AccountKind = (typeof ACCOUNT_KINDS)[number];
+
+export interface ChainConfig {
+  readonly chainId: number;
+  readonly name: string;
+  /** The wallet's destination list: where a way out may send funds (D26). */
+  readonly destinations: readonly Address[];
+  /** The fee ceiling for trades, per chain (section 5). Ways out are not bound by it. */
+  readonly tradeMaxFeePerGasWei: bigint;
+  /** The Secret Manager secret holding this chain's node endpoint; its value is never in a file. */
+  readonly nodeEndpointSecret: string;
+}
+
+export interface AccountConfig {
+  /** The name the engine and the app use for the account, e.g. `trading`. */
+  readonly id: string;
+  readonly kind: AccountKind;
+  /** The address its key gives; checked against the key at startup. */
+  readonly address: Address;
+  /** projects/…/locations/…/keyRings/…/cryptoKeys/…/cryptoKeyVersions/… */
+  readonly kmsKeyVersion: string;
+  readonly chains: readonly ChainConfig[];
+}
+
+export interface SignerConfig {
+  /** A label for logs and the accounts endpoint, e.g. `test` or `live`. */
+  readonly instance: string;
+  /** The audience the callers' identity tokens must carry: the service's URL. */
+  readonly audience: string;
+  /** The service accounts allowed to call (the engine's). */
+  readonly callers: readonly string[];
+  readonly firestore: { readonly project: string; readonly database: string };
+  readonly accounts: readonly AccountConfig[];
+}
+
+export class ConfigError extends Error {}
+
+const ID = /^[a-z][a-z0-9-]{0,62}$/;
+const EMAIL = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
+const KEY_VERSION =
+  /^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/locations\/[a-z0-9-]+\/keyRings\/[A-Za-z0-9_-]{1,63}\/cryptoKeys\/[A-Za-z0-9_-]{1,63}\/cryptoKeyVersions\/[1-9][0-9]*$/;
+const GCP_PROJECT = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
+const FIRESTORE_DATABASE = /^(?:\(default\)|[a-z][a-z0-9-]{2,61}[a-z0-9])$/;
+const SECRET_NAME = /^[A-Za-z0-9_-]{1,255}$/;
+const HTTPS_URL = /^https:\/\/[a-z0-9.-]+(?::[0-9]+)?(?:\/[A-Za-z0-9._~/-]*)?$/;
+
+export function parseConfig(json: unknown): SignerConfig {
+  try {
+    return readConfig(json);
+  } catch (error) {
+    if (error instanceof InvalidInput) throw new ConfigError(`configuration: ${error.message}`);
+    throw error;
+  }
+}
+
+function readConfig(json: unknown): SignerConfig {
+  const raw = asObject(json, "the configuration");
+  exactFields(raw, ["instance", "audience", "callers", "firestore", "accounts"], "the configuration");
+
+  const callers = asArray(raw.callers, "callers").map((caller, i) => matching(caller, EMAIL, `callers[${i}]`));
+  if (callers.length === 0) throw new InvalidInput("callers must name at least one service account");
+  noDuplicates(callers, "callers");
+
+  const firestoreRaw = asObject(raw.firestore, "firestore");
+  exactFields(firestoreRaw, ["project", "database"], "firestore");
+
+  const accounts = asArray(raw.accounts, "accounts").map((account, i) => readAccount(account, `accounts[${i}]`));
+  if (accounts.length === 0) throw new InvalidInput("accounts must hold at least one account");
+  noDuplicates(accounts.map((a) => a.id), "account ids");
+  noDuplicates(accounts.map((a) => a.address.toLowerCase()), "account addresses");
+
+  return {
+    instance: matching(raw.instance, ID, "instance"),
+    audience: matching(raw.audience, HTTPS_URL, "audience"),
+    callers,
+    firestore: {
+      project: matching(firestoreRaw.project, GCP_PROJECT, "firestore.project"),
+      database: matching(firestoreRaw.database, FIRESTORE_DATABASE, "firestore.database"),
+    },
+    accounts,
+  };
+}
+
+function readAccount(json: unknown, where: string): AccountConfig {
+  const raw = asObject(json, where);
+  exactFields(raw, ["id", "kind", "address", "kmsKeyVersion", "chains"], where);
+  const kind = raw.kind;
+  if (typeof kind !== "string" || !(ACCOUNT_KINDS as readonly string[]).includes(kind)) {
+    throw new InvalidInput(`${where}.kind must be one of ${ACCOUNT_KINDS.join(", ")}`);
+  }
+  const accountAddress = address(raw.address, `${where}.address`);
+  const chains = asArray(raw.chains, `${where}.chains`).map((chain, i) =>
+    readChain(chain, `${where}.chains[${i}]`, accountAddress),
+  );
+  if (chains.length === 0) throw new InvalidInput(`${where}.chains must hold at least one chain`);
+  noDuplicates(chains.map((c) => String(c.chainId)), `${where} chain ids`);
+  return {
+    id: matching(raw.id, ID, `${where}.id`),
+    kind: kind as AccountKind,
+    address: accountAddress,
+    kmsKeyVersion: matching(raw.kmsKeyVersion, KEY_VERSION, `${where}.kmsKeyVersion`),
+    chains,
+  };
+}
+
+function readChain(json: unknown, where: string, accountAddress: Address): ChainConfig {
+  const raw = asObject(json, where);
+  exactFields(raw, ["chainId", "name", "destinations", "tradeMaxFeePerGasWei", "nodeEndpointSecret"], where);
+  const destinations = asArray(raw.destinations, `${where}.destinations`).map((d, i) =>
+    address(d, `${where}.destinations[${i}]`),
+  );
+  noDuplicates(destinations.map((d) => d.toLowerCase()), `${where}.destinations`);
+  // The wallet itself is not a destination: a transfer to itself is the cancel,
+  // which is recognised as such (README, "Choices").
+  if (destinations.some((d) => d.toLowerCase() === accountAddress.toLowerCase())) {
+    throw new InvalidInput(`${where}.destinations must not hold the wallet's own address`);
+  }
+  const ceiling = decimal(raw.tradeMaxFeePerGasWei, MAX_UINT256, `${where}.tradeMaxFeePerGasWei`);
+  if (ceiling === 0n) throw new InvalidInput(`${where}.tradeMaxFeePerGasWei must be above zero`);
+  return {
+    chainId: safeInteger(raw.chainId, 1, `${where}.chainId`),
+    name: matching(raw.name, ID, `${where}.name`),
+    destinations,
+    tradeMaxFeePerGasWei: ceiling,
+    nodeEndpointSecret: matching(raw.nodeEndpointSecret, SECRET_NAME, `${where}.nodeEndpointSecret`),
+  };
+}
+
+function noDuplicates(values: readonly string[], what: string): void {
+  if (new Set(values).size !== values.length) throw new InvalidInput(`${what} hold a duplicate`);
+}
+
+export function findAccount(config: SignerConfig, id: string): AccountConfig | undefined {
+  return config.accounts.find((account) => account.id === id);
+}
+
+export function findChain(account: AccountConfig, chainId: number): ChainConfig | undefined {
+  return account.chains.find((chain) => chain.chainId === chainId);
+}

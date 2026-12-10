@@ -1,0 +1,30 @@
+{
+  "instance": "test",
+  "audience": "https://signer-test.example.run.app",
+  "callers": ["engine@example-dev-project.iam.gserviceaccount.com"],
+  "firestore": { "project": "example-dev-project", "database": "(default)" },
+  "accounts": [
+    {
+      "id": "trading",
+      "kind": "trading-wallet",
+      "address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+      "kmsKeyVersion": "projects/example-dev-project/locations/europe-west1/keyRings/signer-test/cryptoKeys/trading/cryptoKeyVersions/1",
+      "chains": [
+        {
+          "chainId": 31337,
+          "name": "anvil-fork",
+          "destinations": ["0x70997970C51812dc3A010C7d01b50e0d17dc79C8"],
+          "tradeMaxFeePerGasWei": "100000000000",
+          "nodeEndpointSecret": "signer-node-anvil-fork"
+        },
+        {
+          "chainId": 84532,
+          "name": "base-sepolia",
+          "destinations": ["0x70997970C51812dc3A010C7d01b50e0d17dc79C8"],
+          "tradeMaxFeePerGasWei": "50000000000",
+          "nodeEndpointSecret": "signer-node-base-sepolia"
+        }
+      ]
+    }
+  ]
+}
