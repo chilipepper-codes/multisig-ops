@@ -32,9 +32,9 @@ built, and nothing in it changes those rules.
      machine. No CI identity exists in that project (owner).
 - **Three pull requests**, each read by the owner before any merge
   ("Slices" below).
-- **Open with the owner**, each marked where it stands: where the wallet is
-  created (section 8); the way out standing outside the never-send-twice
-  rules (section 5); the two refusals of token-to-token swaps (section 6).
+- **Open with the owner**, each marked where it stands: the way out
+  standing outside the never-send-twice rules (section 5); the two refusals
+  of token-to-token swaps (section 6).
 
 ## Context: the problems
 
@@ -116,8 +116,9 @@ against its own list as well.
 - `GET /v1/accounts/{account}`: the wallet's address, its destinations, its
   routers and listed tokens, and what is left of its budget. The app shows
   the deposit address only once a destination exists (D26).
-- The wallet's creation has no endpoint under the recommended option of
-  section 8.
+- `POST /v1/accounts/{account}/import-job` and `POST
+  /v1/accounts/{account}/import`: the wallet's creation (section 8). Both
+  refuse once the account has a key.
 
 The signer signs transactions only. It never signs typed data or a message,
 so a router command that carries a signed permit cannot be served and its
@@ -277,7 +278,7 @@ must be proved, on a fork, against what the router does:
   hidden behind the first, another recipient, a fee-on-top command, a sweep
   to another address, a wrong chain's router, trailing bytes.
 
-### 8. Creating the wallet: the seed and the import (open with the owner)
+### 8. Creating the wallet: the seed and the import
 
 What is fixed (owner, 2026-11-26 and 2026-11-27): the key is made from a
 seed phrase in the owner's browser, the seed is shown once, and only the
@@ -289,39 +290,44 @@ and SHA-256, with no second wrapping key; an import job expires three days
 after it is created. The PKCS #8 encoding of a secp256k1 key is built by
 hand, since browsers do not handle that curve.
 
-**Where the creation page runs decides who is trusted at that moment.**
-ADR-014 puts it in the app. Then the app serves the page that holds the
-seed and relays the import job's public key, so a compromised app at
-creation takes the whole wallet, by changing the page or by handing the
-browser a wrapping key of its own (found in review, 2026-12-04). The
-owner's address check does not catch the second: the address is the same.
-Checking the import job's attestation in that page does not help either,
-since the same app serves the code that checks. D26 bounds a compromised
-app by the budget; this path is outside that bound. Story 27 names only a
-trojan in the browser.
+**The wallet is created in the app** (owner, 2026-12-10). The app is built
+with an eye on a public release, and this wallet is meant to feel like a
+browser wallet used without a hardware key: the software that makes the
+seed is trusted at that moment, as it is there. Whoever wants more uses the
+Safe with hardware keys. A standalone creation page with the import under
+the owner's own cloud identity was proposed in review and not taken.
 
-- **Option A, as ADR-014 has it: the app's creation screen.** The signer
-  creates the import job and imports the wrapped key; its service account
-  holds the import permission, granted by the owner for the creation and
-  revoked after it, and the endpoints refuse once the account has a key.
-  The residual is recorded: a compromised app at the moment of creation
-  takes the wallet.
-- **Option B, recommended: a standalone creation page, and the import under
-  the owner's own identity.** The page is a single file in this repository,
-  opened from a checkout like the verifier page, with no network access.
-  The owner creates the import job with their own identity and gives the
-  page its public key; the page makes the seed, shows it, and writes out
-  the wrapped key; the owner imports it with a script here. The app, the
-  engine and the signer service take no part and hold no import permission.
-  The cost is a few commands on the deploy device, once per wallet.
-
-Either way:
-
+- The signer creates the import job, hands its public key to the app's
+  creation screen, and imports the wrapped key into a key marked
+  import-only.
+- The signer's service account holds the import permission only while a
+  wallet is being created: the owner grants it for the creation and revokes
+  it afterwards, and the import endpoints refuse once the account has a
+  key. (A release to other users needs a standing permission and its own
+  rules: that is the ADR the roadmap already asks for.)
 - **The owner checks the address before funding it:** the address the signer
   reports must be the one the seed gives in an ordinary wallet, and the
   first manual test of phase 2 is a small round trip in and out (D26).
 - New key versions and import jobs in the project raise an alert (section
   11).
+
+**The residual, accepted with that choice.** At the moment of creation the
+app serves the page that holds the seed and relays the import job's public
+key. A compromised app at that moment takes the whole wallet, by changing
+the page or by handing the browser a wrapping key of its own; the address
+check does not catch the second, since the address is the same, and
+checking the import job's attestation in that page would not help, since
+the same app serves the code that checks. This is outside the bound D26
+gives a compromised app (the budget), and story 27 names only a trojan in
+the browser. It holds for the moment of creation only: afterwards the key
+is in the HSM and no longer in a browser, which is where this wallet is
+stronger than a browser wallet. What bounds it is what the wallet is funded
+with.
+
+**Later, for a public release:** a browser extension would move that trust
+from the server, which can change the page at any load, to a published
+build, which changes only by a release. It is not the same as a page the
+app serves. Not built now.
 
 ### 9. Configuration
 
@@ -409,8 +415,8 @@ read.
 2. **The trading wallet's policy.** The ways out; approvals; the templates
    for the Universal Router and Aerodrome's router with their fork proofs
    and must-fail lists; the listed-token quote; the budget.
-3. **Creation and operations.** The wallet's creation, by the option the
-   owner takes in section 8; the break-glass script; the
+3. **Creation and operations.** The import job and the import of the
+   browser-wrapped key (section 8); the break-glass script; the
    Pulumi program with the audit configuration and the alerts; the runbook
    (deploy, list a token, add a destination, freeze, break-glass).
 
@@ -459,12 +465,13 @@ read.
 - The test instance and the live one can drift if the pinned commit and the
   owner's deploy differ; the app shows each instance's version.
 - The residuals are those of D26 and story 27, with two this record makes
-  explicit and the owner is asked to settle: a listed token's check is
-  against the pool's live price (section 6), and who is trusted when the
-  wallet is created (section 8).
+  explicit and the owner accepted on 2026-12-10: a listed token's check is
+  against the pool's live price (section 6), and a compromised app at the
+  moment the wallet is created takes it (section 8).
 - **Once agreed, the same pull request amends ADR-001's signer paragraph and
   story 27** with what this record adds to the rules: the refusal of an
   unlisted token against another, and of a listed token against anything but
   its pool's other asset; the cancel at any nonce; the way out standing
   outside the never-send-twice rules; the rolling window; and whichever
-  options the owner takes in sections 6 and 8.
+  option the owner takes in section 6; and the residual of creating the
+  wallet in the app (section 8).
