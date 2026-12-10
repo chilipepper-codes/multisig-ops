@@ -15,6 +15,9 @@
           "name": "anvil-fork",
           "destinations": ["0x70997970C51812dc3A010C7d01b50e0d17dc79C8"],
           "tradeMaxFeePerGasWei": "100000000000",
+          "tradeMaxGas": "1000000",
+          "wayOutMaxFeePerGasWei": "1000000000000",
+          "wayOutMaxGas": "300000",
           "nodeEndpointSecret": "signer-node-anvil-fork"
         },
         {
@@ -22,6 +25,9 @@
           "name": "base-sepolia",
           "destinations": ["0x70997970C51812dc3A010C7d01b50e0d17dc79C8"],
           "tradeMaxFeePerGasWei": "50000000000",
+          "tradeMaxGas": "1000000",
+          "wayOutMaxFeePerGasWei": "500000000000",
+          "wayOutMaxGas": "300000",
           "nodeEndpointSecret": "signer-node-base-sepolia"
         }
       ]

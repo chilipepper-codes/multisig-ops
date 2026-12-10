@@ -4,10 +4,11 @@
 // The order of the checks for a signing request:
 //   1. the request's shape: the bundle rules, a known account and chain,
 //      fees an EIP-1559 transaction can carry;
-//   2. a way out, recognised first: signed with the key alone, without the
-//      ledger, the chain or the trade rules; recorded afterwards if the
-//      ledger can be reached (sections 5 and 6, D26);
-//   3. otherwise trades: the account's policy, the fee ceiling, then the
+//   2. a way out, recognised first: held to its own fee bound (configuration
+//      only), then signed with the key alone, without the ledger, the chain or
+//      the trade rules; recorded afterwards if the ledger can be reached
+//      (sections 5 and 6, D26);
+//   3. otherwise trades: the account's policy, the fee ceiling and gas cap, then the
 //      never-send-twice rules, which claim the nonces before the key is asked;
 //   4. the key signs what is still unsigned, and the ledger stores it.
 // A bundle is signed whole or not at all.
@@ -47,6 +48,9 @@ export interface AccountView {
     readonly name: string;
     readonly destinations: readonly Address[];
     readonly tradeMaxFeePerGasWei: string;
+    readonly tradeMaxGas: string;
+    readonly wayOutMaxFeePerGasWei: string;
+    readonly wayOutMaxGas: string;
   }[];
 }
 
@@ -93,6 +97,9 @@ export class SignerService {
         name: chain.name,
         destinations: chain.destinations,
         tradeMaxFeePerGasWei: chain.tradeMaxFeePerGasWei.toString(),
+        tradeMaxGas: chain.tradeMaxGas.toString(),
+        wayOutMaxFeePerGasWei: chain.wayOutMaxFeePerGasWei.toString(),
+        wayOutMaxGas: chain.wayOutMaxGas.toString(),
       })),
     };
   }
@@ -106,7 +113,15 @@ export class SignerService {
     // A way out is recognised first, and nothing after this line applies to it.
     const wayOuts = intents.map((intent) => policy.recogniseWayOut(intent, account, chain));
     if (intents.length === 1 && wayOuts[0] !== undefined) {
-      return this.signWayOut(intents[0] as Intent, wayOuts[0], account, key);
+      const intent = intents[0] as Intent;
+      // The way out's own fee bound: configuration only, no price, no ledger, no chain.
+      if (intent.maxFeePerGas > chain.wayOutMaxFeePerGasWei || intent.gas > chain.wayOutMaxGas) {
+        return refuse(
+          "way-out-fee-bound",
+          `Bound: ${chain.wayOutMaxFeePerGasWei} wei per gas and ${chain.wayOutMaxGas} gas; asked: ${intent.maxFeePerGas} and ${intent.gas}.`,
+        );
+      }
+      return this.signWayOut(intent, wayOuts[0], account, key);
     }
     if (wayOuts.some((kind) => kind !== undefined)) return refuse("way-out-in-bundle");
 
@@ -116,6 +131,9 @@ export class SignerService {
     for (const intent of intents) {
       if (intent.maxFeePerGas > chain.tradeMaxFeePerGasWei) {
         return refuse("fee-ceiling", `Nonce ${intent.nonce}: ${intent.maxFeePerGas} > ${chain.tradeMaxFeePerGasWei} wei.`);
+      }
+      if (intent.gas > chain.tradeMaxGas) {
+        return refuse("gas-cap", `Nonce ${intent.nonce}: ${intent.gas} > ${chain.tradeMaxGas} gas.`);
       }
     }
 

@@ -18,12 +18,17 @@ export const RULES = {
   "bundle-attempts-not-distinct": "Each transaction of a bundle must carry its own attempt id.",
   "way-out-in-bundle": "A way out is signed on its own, never inside a bundle.",
 
+  // A way out's own fee bound (section 5; owner, 2026-12-10): configuration only.
+  "way-out-fee-bound":
+    "This way out's maximum fee per gas or gas limit is above this chain's bound for ways out. Send it again within the bound; past it, sign it with the break-glass script from your own cloud identity, or restore the wallet from its seed.",
+
   // The policy (section 6; this release builds only the ways out).
   "trades-not-built":
     "This release of the signer signs only the ways out (transfers to a destination, an approval set to zero, a cancel); trades come with the trading policy.",
 
   // Never send twice (section 5).
   "fee-ceiling": "The trade's maximum fee per gas is above this chain's ceiling for trades.",
+  "gas-cap": "The trade's gas limit is above this chain's cap for trades.",
   "nonce-held-by-another-trade": "Another trade is already signed or claimed at this nonce.",
   "replacement-changes-transaction":
     "A replacement must keep the target, calldata, value and gas limit of the transaction it replaces.",

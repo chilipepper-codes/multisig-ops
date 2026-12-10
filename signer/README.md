@@ -12,7 +12,7 @@ merges.
 - `POST /v1/sign`: one intent, or a bundle of up to three at consecutive
   nonces, signed whole or not at all.
 - `GET /v1/accounts/{account}`: the wallet's address and, per chain, its
-  destinations and fee ceiling.
+  destinations and fee bounds (for trades and for ways out).
 - Signs the **ways out** of section 6 (a native or token transfer to a
   destination, an approval set back to zero, a cancel) for the trading
   wallet, whatever the ledger and the chain say.
@@ -118,8 +118,18 @@ Where ADR-003 is silent, the more conservative reading was taken.
    transaction). A bundle is either claimed whole at free nonces or asked
    again exactly as it was; a replacement is sent on its own. A way out is
    never inside a bundle.
-7. **The fee ceiling** bounds `maxFeePerGas`, per chain, for trades. Ways
-   out are not bound by it.
+7. **The fee bounds**, per chain, all required at start.
+   - A trade: `maxFeePerGas` at most `tradeMaxFeePerGasWei`, and its gas
+     limit at most `tradeMaxGas` (section 5, "What the ceiling must cover").
+   - A way out has its own bound (owner, 2026-12-10): `maxFeePerGas` at most
+     `wayOutMaxFeePerGasWei` and its gas limit at most `wayOutMaxGas`, checked
+     from the configuration alone, before anything else is read. Past it, it
+     is refused with `way-out-fee-bound`, whose sentence names the ways past
+     it: break-glass, or the seed.
+   - The configuration is refused at start when a way out's fee ceiling is
+     under 110% of the trade's (a cancel must be able to replace a trade
+     stuck at the trade's ceiling, and nodes ask a replacement for 10% more),
+     or when a gas cap is under 21,000 (a plain transfer).
 8. **A failed commit**: ALREADY_EXISTS, FAILED_PRECONDITION and ABORTED are
    read as a conflict, anything else as the ledger being unavailable; either
    way nothing is signed and the same intent may be sent again. (The exact

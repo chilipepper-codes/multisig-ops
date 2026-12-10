@@ -6,7 +6,17 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { Intent } from "../src/intent.js";
 import { ATTEMPT_INDEX, attemptIndexId } from "../src/ledger/records.js";
 import { RULES, type Refusal, type Rule } from "../src/refusal.js";
-import { CHAIN, FEE_CEILING, harness, trade, waysOut, WALLET, type Harness } from "./support/harness.js";
+import {
+  CHAIN,
+  FEE_CEILING,
+  harness,
+  trade,
+  TRADE_GAS_CAP,
+  WAY_OUT_FEE_CEILING,
+  waysOut,
+  WALLET,
+  type Harness,
+} from "./support/harness.js";
 import { call, listen, wireIntent } from "./support/http-client.js";
 import { testPolicy } from "./support/test-policy.js";
 
@@ -37,6 +47,10 @@ const serviceCases: Partial<Record<Rule, ServiceCase>> = {
   "way-out-in-bundle": { intents: [trade(), { ...(waysOut(8).cancel as Intent) }] },
   "trades-not-built": { policy: "real", intents: [trade()] },
   "fee-ceiling": { intents: [trade({ maxFeePerGas: FEE_CEILING + 1n })] },
+  "gas-cap": { intents: [trade({ gas: TRADE_GAS_CAP + 1n })] },
+  "way-out-fee-bound": {
+    intents: [{ ...(waysOut(7).cancel as Intent), maxFeePerGas: WAY_OUT_FEE_CEILING + 1n }],
+  },
   "nonce-held-by-another-trade": {
     arrange: (h) => signed(h, [trade()]),
     intents: [trade({ attemptId: "attempt-2", data: "0x02" })],

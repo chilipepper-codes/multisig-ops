@@ -11,10 +11,26 @@ import { start } from "../../src/start.js";
 import { ANVIL_KEY_0, ANVIL_KEY_2 } from "./anvil.js";
 import { FakeChain, fakeCallers, ENGINE } from "./fakes.js";
 import { FakeKey } from "./fake-key.js";
-import { CHAIN, CHAIN_WITHOUT_DESTINATION, DESTINATION, FEE_CEILING, WALLET } from "./intents.js";
+import {
+  CHAIN,
+  CHAIN_WITHOUT_DESTINATION,
+  DESTINATION,
+  FEE_CEILING,
+  TRADE_GAS_CAP,
+  WALLET,
+  WAY_OUT_FEE_CEILING,
+  WAY_OUT_GAS_CAP,
+} from "./intents.js";
 import { MemoryStore } from "./memory-store.js";
 
 export * from "./intents.js";
+
+const FEE_BOUNDS = {
+  tradeMaxFeePerGasWei: FEE_CEILING.toString(),
+  tradeMaxGas: TRADE_GAS_CAP.toString(),
+  wayOutMaxFeePerGasWei: WAY_OUT_FEE_CEILING.toString(),
+  wayOutMaxGas: WAY_OUT_GAS_CAP.toString(),
+};
 
 export function testConfigJson(): Record<string, unknown> {
   return {
@@ -34,14 +50,14 @@ export function testConfigJson(): Record<string, unknown> {
             chainId: CHAIN,
             name: "anvil",
             destinations: [DESTINATION],
-            tradeMaxFeePerGasWei: FEE_CEILING.toString(),
+            ...FEE_BOUNDS,
             nodeEndpointSecret: "signer-node-anvil",
           },
           {
             chainId: CHAIN_WITHOUT_DESTINATION,
             name: "base",
             destinations: [],
-            tradeMaxFeePerGasWei: FEE_CEILING.toString(),
+            ...FEE_BOUNDS,
             nodeEndpointSecret: "signer-node-base",
           },
         ],

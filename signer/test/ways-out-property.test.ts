@@ -1,9 +1,13 @@
 // The property of ADR-003 stated as a test ("Tests"; section 6; D26):
 //
-//   With at least one destination, a way out signs whatever the lists, the
-//   quote, the budget and the ledger hold, and with the chain and Firestore
-//   both unreachable. Its only dependencies are the caller check, the
-//   configuration loaded at start, and KMS.
+//   With at least one destination, and within its fee bound, a way out signs
+//   whatever the lists, the quote, the budget and the ledger hold, and with
+//   the chain and Firestore both unreachable. Its only dependencies are the
+//   caller check, the configuration loaded at start, and KMS.
+//
+// The fee bound is a way out's own (section 5; owner, 2026-12-10): a fixed
+// number per chain in the configuration. Past it a way out is refused, still
+// without the ledger, the chain or a price.
 //
 // Every way out of section 6's first table is tried against every ledger
 // state below, with the chain read failing, with every policy this release
@@ -28,7 +32,19 @@ import { WAY_OUT_RECORD_BUDGET_MS } from "../src/ledger/way-out-record.js";
 import { transactionContentHash } from "../src/intent.js";
 import type { AccountPolicy } from "../src/policy/policy.js";
 import { refuse } from "../src/refusal.js";
-import { CHAIN, CHAIN_WITHOUT_DESTINATION, harness, trade, waysOut, WALLET, type Harness } from "./support/harness.js";
+import {
+  CHAIN,
+  CHAIN_WITHOUT_DESTINATION,
+  FEE_CEILING,
+  harness,
+  trade,
+  TRADE_GAS_CAP,
+  WAY_OUT_FEE_CEILING,
+  WAY_OUT_GAS_CAP,
+  waysOut,
+  WALLET,
+  type Harness,
+} from "./support/harness.js";
 import { brokenTradePolicy, testPolicy } from "./support/test-policy.js";
 
 const NONCES = [0, 7, 8, 2 ** 40];
@@ -92,6 +108,42 @@ describe("a way out always signs", () => {
       });
     }
   }
+
+  it("signs at its bound exactly, above the trade's ceiling and gas cap, with the ledger and the chain down", async () => {
+    expect(WAY_OUT_FEE_CEILING).toBeGreaterThan(FEE_CEILING);
+    for (const intent of Object.values(waysOut(7))) {
+      const h = await harness();
+      h.chain.count = "fails";
+      h.store.unavailable = true;
+      const atBound = { ...intent, maxFeePerGas: WAY_OUT_FEE_CEILING, gas: WAY_OUT_GAS_CAP };
+      expect(WAY_OUT_GAS_CAP).toBeLessThan(TRADE_GAS_CAP); // the gas bound is the way out's own, not the trade's
+      expect(await h.service.sign([atBound]), intent.attemptId).toMatchObject({ result: "signed" });
+    }
+  });
+
+  it("is refused past its fee bound, by fee or by gas, without reading the ledger or the chain", async () => {
+    for (const intent of Object.values(waysOut(7))) {
+      for (const past of [
+        { maxFeePerGas: WAY_OUT_FEE_CEILING + 1n },
+        { gas: WAY_OUT_GAS_CAP + 1n },
+      ]) {
+        const h = await harness();
+        h.chain.count = "fails";
+        let ledgerReads = 0;
+        h.store.get = () => {
+          ledgerReads += 1;
+          return Promise.resolve(undefined);
+        };
+        const result = await h.service.sign([{ ...intent, ...past }]);
+        expect(result, intent.attemptId).toMatchObject({ result: "refused", rule: "way-out-fee-bound" });
+        expect((result as { reason: string }).reason).toMatch(/break-glass/);
+        expect((result as { reason: string }).reason).toMatch(/seed/);
+        expect(h.key.signCalls).toBe(0);
+        expect(h.chain.reads).toBe(0);
+        expect(ledgerReads).toBe(0);
+      }
+    }
+  });
 
   it("signs again each time it is asked: it is not held to the ledger", async () => {
     const h = await harness();

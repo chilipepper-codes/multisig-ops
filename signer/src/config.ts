@@ -17,6 +17,7 @@ import {
   InvalidInput,
   matching,
   MAX_UINT256,
+  MAX_UINT64,
   safeInteger,
 } from "./strict-json.js";
 
@@ -29,8 +30,17 @@ export interface ChainConfig {
   readonly name: string;
   /** The wallet's destination list: where a way out may send funds (D26). */
   readonly destinations: readonly Address[];
-  /** The fee ceiling for trades, per chain (section 5). Ways out are not bound by it. */
+  /** The fee ceiling for trades, per chain (section 5). Ways out have their own bound, below. */
   readonly tradeMaxFeePerGasWei: bigint;
+  /** The cap on a trade's gas limit, per chain (section 5, "What the ceiling must cover"). */
+  readonly tradeMaxGas: bigint;
+  /**
+   * A way out's own fee bound (section 5; owner, 2026-12-10): a fixed number
+   * read at start, never a figure computed from prices. Past it, the owner
+   * signs with break-glass or uses the seed.
+   */
+  readonly wayOutMaxFeePerGasWei: bigint;
+  readonly wayOutMaxGas: bigint;
   /** The Secret Manager secret holding this chain's node endpoint; its value is never in a file. */
   readonly nodeEndpointSecret: string;
 }
@@ -129,7 +139,7 @@ function readAccount(json: unknown, where: string): AccountConfig {
 
 function readChain(json: unknown, where: string, accountAddress: Address): ChainConfig {
   const raw = asObject(json, where);
-  exactFields(raw, ["chainId", "name", "destinations", "tradeMaxFeePerGasWei", "nodeEndpointSecret"], where);
+  exactFields(raw, CHAIN_FIELDS, where);
   const destinations = asArray(raw.destinations, `${where}.destinations`).map((d, i) =>
     address(d, `${where}.destinations[${i}]`),
   );
@@ -139,15 +149,52 @@ function readChain(json: unknown, where: string, accountAddress: Address): Chain
   if (destinations.some((d) => d.toLowerCase() === accountAddress.toLowerCase())) {
     throw new InvalidInput(`${where}.destinations must not hold the wallet's own address`);
   }
-  const ceiling = decimal(raw.tradeMaxFeePerGasWei, MAX_UINT256, `${where}.tradeMaxFeePerGasWei`);
-  if (ceiling === 0n) throw new InvalidInput(`${where}.tradeMaxFeePerGasWei must be above zero`);
+  const fees = readFeeBounds(raw, where);
   return {
     chainId: safeInteger(raw.chainId, 1, `${where}.chainId`),
     name: matching(raw.name, ID, `${where}.name`),
     destinations,
-    tradeMaxFeePerGasWei: ceiling,
+    ...fees,
     nodeEndpointSecret: matching(raw.nodeEndpointSecret, SECRET_NAME, `${where}.nodeEndpointSecret`),
   };
+}
+
+const CHAIN_FIELDS = [
+  "chainId",
+  "name",
+  "destinations",
+  "tradeMaxFeePerGasWei",
+  "tradeMaxGas",
+  "wayOutMaxFeePerGasWei",
+  "wayOutMaxGas",
+  "nodeEndpointSecret",
+] as const;
+
+/** The least gas any transaction takes: a gas limit below it is a mistake. */
+const MIN_GAS = 21_000n;
+
+/**
+ * The fee bounds of section 5, for trades and for ways out. Two checks tie
+ * them together (README, "Choices"): a way out's fee ceiling is at least 110%
+ * of the trade's, so that a cancel can always replace a trade stuck at the
+ * trade's ceiling (nodes ask a replacement for 10% more); and every gas cap
+ * allows at least a plain transfer.
+ */
+function readFeeBounds(
+  raw: Record<string, unknown>,
+  where: string,
+): Pick<ChainConfig, "tradeMaxFeePerGasWei" | "tradeMaxGas" | "wayOutMaxFeePerGasWei" | "wayOutMaxGas"> {
+  const tradeMaxFeePerGasWei = decimal(raw.tradeMaxFeePerGasWei, MAX_UINT256, `${where}.tradeMaxFeePerGasWei`);
+  if (tradeMaxFeePerGasWei === 0n) throw new InvalidInput(`${where}.tradeMaxFeePerGasWei must be above zero`);
+  const wayOutMaxFeePerGasWei = decimal(raw.wayOutMaxFeePerGasWei, MAX_UINT256, `${where}.wayOutMaxFeePerGasWei`);
+  if (wayOutMaxFeePerGasWei * 10n < tradeMaxFeePerGasWei * 11n) {
+    throw new InvalidInput(`${where}.wayOutMaxFeePerGasWei must be at least 110% of tradeMaxFeePerGasWei`);
+  }
+  const tradeMaxGas = decimal(raw.tradeMaxGas, MAX_UINT64, `${where}.tradeMaxGas`);
+  const wayOutMaxGas = decimal(raw.wayOutMaxGas, MAX_UINT64, `${where}.wayOutMaxGas`);
+  if (tradeMaxGas < MIN_GAS) throw new InvalidInput(`${where}.tradeMaxGas must be at least ${MIN_GAS}`);
+  if (wayOutMaxGas < MIN_GAS) throw new InvalidInput(`${where}.wayOutMaxGas must be at least ${MIN_GAS}`);
+  return { tradeMaxFeePerGasWei, tradeMaxGas, wayOutMaxFeePerGasWei, wayOutMaxGas };
 }
 
 function noDuplicates(values: readonly string[], what: string): void {
