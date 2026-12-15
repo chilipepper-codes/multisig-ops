@@ -334,10 +334,12 @@ has none and is read as open.
   (`signedHashes`). A record written before that holds only the latest
   signed transaction, and is read as if that one's hash were the only one:
   an earlier signature of such a record is not looked up, so it can only
-  keep a debit, never credit one. The receipt is read from the signer's own
-  node (`eth_getTransactionReceipt`, chain id checked), strictly: for that
-  hash, in a block, with `status` `0x1` (success) or `0x0` (reverted).
-  Anything else is a failed read. Read on anvil loaded with Robinhood
+  keep a debit, never credit one. The receipts are read from the signer's
+  own node as one batch per lookup: its chain id is checked once, then each
+  hash is asked for in its own `eth_getTransactionReceipt` request, in
+  parallel. Each answer is read strictly against its own hash: in a block,
+  with `status` `0x1` (success) or `0x0` (reverted). Anything else is a
+  failed read, and a failed chain id check fails every read of the batch. Read on anvil loaded with Robinhood
   Chain's and Base's states: a reverted swap's receipt has `status: "0x0"`,
   a signature replaced by its fee bump has no receipt, and a success has
   `status: "0x1"` (`test/fork/receipts.test.ts`). The live nodes' answer is
@@ -363,13 +365,25 @@ has none and is read as open.
 - **A read that fails** (the node, the ledger's records of the buy) credits
   nothing and refuses nothing: the buy is checked against the budget as if
   the lookup had not been made.
-- **The bound.** At most 16 open debits (`MAX_DEBITS_LOOKED_UP`) and 32
-  receipts (`MAX_RECEIPT_READS`) per request, the newest debit and its
-  newest hash first, in parallel. A debit is open only until its buy is
-  mined, so a handful are open at once; the bound stops a window full of
-  tiny buys, or one buy bumped many times, from turning each request into
-  hundreds of reads. A debit past the bound is not looked up, and keeps
-  counting.
+- **The bound.** At most 16 open debits (`MAX_DEBITS_LOOKED_UP`), the
+  newest first, and 32 receipts (`MAX_RECEIPT_READS`) per request, shared
+  across those debits round robin: one hash per debit per pass, each
+  debit's newest hash first. So one buy bumped many times cannot take the
+  reads from the others. Per request that is one chain id check and at
+  most 32 receipt requests. A debit is open only until its buy is mined,
+  so a handful are open at once; the bound stops a window full of tiny
+  buys, or one buy bumped many times, from turning each request into
+  hundreds of reads. A debit or hash past the bound is not looked up, and
+  the debit keeps counting.
+- **The time limit.** The whole lookup (the ledger reads of the buys'
+  records and the batch of receipts) has its own limit of 2.5 seconds
+  (`LOOKUP_TIME_LIMIT_MS`), not the 10 seconds of a general node read. Two
+  round trips to a healthy node take well under a second; a node that
+  hangs delays a buy, or the account view, by no more than the limit. When
+  it runs out, the reads still pending are aborted and count as failed:
+  the lookup's findings are dropped, nothing is credited, and the buy is
+  checked as if no lookup had been made. The lookup writes nothing, so a
+  read that answers later changes nothing.
 - **The residual.** The receipt is read at the latest block, like the
   quote. A reorganisation that turns a reverted buy into a landed one after
   its credit lets that buy through twice. On the first chains only the

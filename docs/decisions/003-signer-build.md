@@ -326,8 +326,12 @@ A bundle's documents are created in one commit, all or none.
     a block, with a status of success or reverted; anything else is a
     failed read. Should the node report one success and one revert at
     one nonce, the buy counts as landed.
-  - The work is bounded: at most 16 open debits and 32 receipts are
-    looked up per request, the newest first. A debit past the bound
+  - The work is bounded: at most 16 open debits are looked up per
+    request, the newest first, and 32 receipts, shared across them one
+    hash per debit in turn, so that one buy bumped many times cannot take
+    the reads from the others. The node's chain id is checked once for
+    all of them. The lookup has its own time limit of 2.5 seconds; past
+    it, the reads still pending count as failed. A debit past the bound
     keeps counting.
   - The credit trusts the signer's own node, as the quote does: a node
     that lies about receipts gives the budget back at will.
