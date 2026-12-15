@@ -34,28 +34,40 @@ export class JsonRpcEndpoints {
     return result as Hex;
   }
 
-  /** The result as the node gives it, for the caller to read strictly (eth_getTransactionReceipt). */
-  async result(chainId: number, method: string, params: unknown[]): Promise<unknown> {
-    const endpoint = await this.checkedEndpoint(chainId);
-    return this.request(endpoint, method, params);
+  /**
+   * Several requests of one method, each with its own parameters, after a
+   * single chain id check: the results as the node gives them, for the
+   * caller to read strictly (eth_getTransactionReceipt), one per request, in
+   * order, each settled on its own. A failed check throws, failing them all.
+   * `signal`, when given, aborts whatever is still pending.
+   */
+  async results(
+    chainId: number,
+    method: string,
+    paramsList: readonly unknown[][],
+    signal?: AbortSignal,
+  ): Promise<PromiseSettledResult<unknown>[]> {
+    const endpoint = await this.checkedEndpoint(chainId, signal);
+    return Promise.allSettled(paramsList.map((params) => this.request(endpoint, method, params, signal)));
   }
 
-  private async checkedEndpoint(chainId: number): Promise<string> {
+  private async checkedEndpoint(chainId: number, signal?: AbortSignal): Promise<string> {
     const endpoint = this.endpoints.get(chainId);
     if (endpoint === undefined) throw new Error(`no node endpoint for chain ${chainId}`);
-    const reported = toQuantity("eth_chainId", await this.request(endpoint, "eth_chainId", []));
+    const reported = toQuantity("eth_chainId", await this.request(endpoint, "eth_chainId", [], signal));
     if (reported !== BigInt(chainId)) throw new Error(`the node endpoint for chain ${chainId} serves another chain`);
     return endpoint;
   }
 
-  private async request(endpoint: string, method: string, params: unknown[]): Promise<unknown> {
+  private async request(endpoint: string, method: string, params: unknown[], signal?: AbortSignal): Promise<unknown> {
     let response: Response;
     try {
       response = await this.fetchFn(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-        signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+        signal:
+          signal === undefined ? AbortSignal.timeout(RPC_TIMEOUT_MS) : AbortSignal.any([AbortSignal.timeout(RPC_TIMEOUT_MS), signal]),
       });
     } catch {
       // The error from fetch may quote the URL, which holds the key.

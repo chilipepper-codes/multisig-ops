@@ -157,9 +157,7 @@ describe.skipIf(binary === null && !inCi).each(CHAINS.map((name) => [name] as co
 
     // 4. The signer's reader, and the credit.
     expect(readReceiptStatus(bumped.hash, reverted)).toBe("reverted");
-    expect(await receipts.receiptStatus(chainId, bumped.hash)).toBe("reverted");
-    expect(await receipts.receiptStatus(chainId, first.hash)).toBeNull();
-    expect(await receipts.receiptStatus(chainId, cancel.hash)).toBe("success");
+    expect(await receipts.receiptStatuses(chainId, [bumped.hash, first.hash, cancel.hash])).toEqual(["reverted", null, "success"]);
 
     // The same swap again, a new attempt: its first nonce is consumed on chain, so it may be claimed.
     const second: Intent = { ...intent, attemptId: "buy-2", nonce: nonce + 2 };

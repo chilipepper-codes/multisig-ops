@@ -8,7 +8,7 @@
 // a fork in test/fork/receipts.test.ts.
 
 import type { Hex } from "viem";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Intent } from "../src/intent.js";
 import { BUDGETS, budgetId, decodeBudget, encodeBudget, OPEN } from "../src/ledger/budget-record.js";
 import {
@@ -22,7 +22,15 @@ import {
   nonceClaimId,
   withSigned,
 } from "../src/ledger/records.js";
-import { MAX_DEBITS_LOOKED_UP, MAX_RECEIPT_READS } from "../src/rules/budget.js";
+import { JsonRpcReceiptReader } from "../src/chain/receipt-reader.js";
+import type { Fetch } from "../src/google/http.js";
+import {
+  LOOKUP_TIME_LIMIT_MS,
+  lookUpOpenDebits,
+  MAX_DEBITS_LOOKED_UP,
+  MAX_RECEIPT_READS,
+  receiptReads,
+} from "../src/rules/budget.js";
 import type { Signed } from "../src/service.js";
 import { CHAIN, harness, MEME, NOW, ROUTER, trade, USDC, WALLET, type Harness } from "./support/harness.js";
 import { execute, urBundle, v2Input } from "./support/swaps.js";
@@ -343,5 +351,140 @@ describe("the work per request", () => {
     }
     await h.service.sign([buy("b", 8, 100n)]);
     expect(h.receipts.reads).toHaveLength(MAX_RECEIPT_READS);
+  });
+});
+
+describe("the reads are shared across the open debits (round robin)", () => {
+  it("one hash per debit per pass, the newest debit and each debit's newest hash first, up to the limit", () => {
+    const hash = (n: number): Hex => `0x${n.toString(16).padStart(64, "0")}`;
+    const debits = [
+      { index: 5, newestFirst: [hash(1), hash(2), hash(3)] },
+      { index: 4, newestFirst: [hash(4)] },
+      { index: 3, newestFirst: [hash(5), hash(6)] },
+      { index: 2, newestFirst: [] },
+    ];
+    expect(receiptReads(debits, 4)).toEqual([
+      { index: 5, hash: hash(1) },
+      { index: 4, hash: hash(4) },
+      { index: 3, hash: hash(5) },
+      { index: 5, hash: hash(2) },
+    ]);
+    expect(receiptReads(debits, 100).map((read) => read.hash)).toEqual([1, 4, 5, 2, 6, 3].map(hash));
+    expect(receiptReads([], 32)).toEqual([]);
+  });
+
+  it(`a newest buy bumped more than ${MAX_RECEIPT_READS} times does not take every read: an older buy that reverted is credited`, async () => {
+    const h = await harness();
+    const older = await signedHash(h, [buy("a", 7, 600n)]);
+    for (let i = 0; i < MAX_RECEIPT_READS + 8; i += 1) {
+      await signed(h, [buy("b", 8, 300n, { maxFeePerGas: 2_000_000_000n + BigInt(i), maxPriorityFeePerGas: 1_000_000_000n + BigInt(i) })]);
+    }
+    h.receipts.set(older, "reverted");
+    const before = h.receipts.reads.length;
+    expect(await h.service.sign([buy("c", 9, 600n)])).toMatchObject({ result: "signed" });
+    const read = h.receipts.reads.slice(before);
+    expect(read).toHaveLength(MAX_RECEIPT_READS);
+    expect(read).toContain(older);
+    expect(debits(h).map((d) => [d.attemptId, d.outcome.state])).toEqual([
+      ["a", "credited"],
+      ["b", "open"],
+      ["c", "open"],
+    ]);
+  });
+});
+
+describe("one batch per lookup", () => {
+  /** A node over JSON-RPC that reports every receipt as reverted, and the given chain id. */
+  function node(chainIdHex: string): { fetch: Fetch; methods: string[] } {
+    const methods: string[] = [];
+    const fetch: Fetch = (_url, init) => {
+      const body = JSON.parse(init.body as string) as { method: string; params: unknown[] };
+      methods.push(body.method);
+      const result =
+        body.method === "eth_chainId" ? chainIdHex : { transactionHash: body.params[0], blockNumber: "0x10", status: "0x0" };
+      return Promise.resolve(new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 }));
+    };
+    return { fetch, methods };
+  }
+
+  async function threeOpenBuys(): Promise<Harness> {
+    const h = await harness();
+    await signed(h, [buy("a", 7, 100n)]);
+    await signed(h, [buy("b", 8, 100n)]);
+    await signed(h, [buy("c", 9, 100n)]);
+    return h;
+  }
+
+  it("asks the node's chain id once for all the receipts of a lookup", async () => {
+    const h = await threeOpenBuys();
+    const { fetch, methods } = node(`0x${CHAIN.toString(16)}`);
+    const reader = new JsonRpcReceiptReader(new Map([[CHAIN, "https://node.invalid"]]), fetch);
+    const found = await lookUpOpenDebits(h.store, reader, WALLET, CHAIN, debits(h));
+    expect(found.map((d) => d.outcome.state)).toEqual(["credited", "credited", "credited"]);
+    expect(methods.filter((m) => m === "eth_chainId")).toHaveLength(1);
+    expect(methods.filter((m) => m === "eth_getTransactionReceipt")).toHaveLength(3);
+    // Through the service, one batch per buy.
+    expect(h.receipts.batches).toBe(2);
+  });
+
+  it("credits nothing, and refuses nothing, when a reader throws although it should not", async () => {
+    const h = await threeOpenBuys();
+    const throwing = { receiptStatuses: () => Promise.reject(new Error("broken reader")) };
+    expect(await lookUpOpenDebits(h.store, throwing, WALLET, CHAIN, debits(h))).toEqual(debits(h));
+  });
+
+  it("credits nothing when the node serves another chain, and asks it for no receipt", async () => {
+    const h = await threeOpenBuys();
+    const { fetch, methods } = node("0x1");
+    const reader = new JsonRpcReceiptReader(new Map([[CHAIN, "https://node.invalid"]]), fetch);
+    expect(await lookUpOpenDebits(h.store, reader, WALLET, CHAIN, debits(h))).toEqual(debits(h));
+    expect(methods).toEqual(["eth_chainId"]);
+  });
+});
+
+describe("the lookup's own time limit", () => {
+  it(`gives up after ${LOOKUP_TIME_LIMIT_MS} ms: nothing credited, nothing refused for it, nothing written when the reads come back later`, async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const h = await harness();
+      const hash = await signedHash(h, [buy("a", 7, 600n)]);
+      h.receipts.set(hash, "reverted");
+      let release: () => void = () => undefined;
+      h.receipts.hold = new Promise((resolve) => {
+        release = resolve;
+      });
+
+      // A buy that fits only with the credit: it waits for the lookup up to the limit, then is checked without it.
+      let settled = false;
+      const needsCredit = h.service.sign([buy("b", 8, 600n)]).then((result) => {
+        settled = true;
+        return result;
+      });
+      await vi.advanceTimersByTimeAsync(LOOKUP_TIME_LIMIT_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await needsCredit).toMatchObject({ rule: "budget-exceeded" });
+
+      // A buy that fits without the credit is signed.
+      const fits = h.service.sign([buy("c", 8, 400n)]);
+      await vi.advanceTimersByTimeAsync(LOOKUP_TIME_LIMIT_MS);
+      expect(await fits).toMatchObject({ result: "signed" });
+
+      // The account view gives up the same way, and reports the uncredited budget.
+      const view = left(h);
+      await vi.advanceTimersByTimeAsync(LOOKUP_TIME_LIMIT_MS);
+      expect(await view).toBe("0");
+
+      // The node answers at last: nothing it says is used, and nothing is written.
+      const documents = new Map(h.store.documents);
+      const commits = h.store.commits;
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.store.commits).toBe(commits);
+      expect(new Map(h.store.documents)).toEqual(documents);
+      expect(debits(h).map((d) => d.outcome.state)).toEqual(["open", "open"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

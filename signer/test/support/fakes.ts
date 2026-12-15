@@ -4,7 +4,7 @@ import type { CallerAllowed, CallerCheck } from "../../src/auth/caller-check.js"
 import { decodeFunctionData, encodeAbiParameters, getAddress, parseAbi, type Address, type Hex } from "viem";
 import type { ChainCaller } from "../../src/chain/chain-caller.js";
 import type { ChainNonceReader } from "../../src/chain/nonce-reader.js";
-import type { ChainReceiptReader, ReceiptStatus } from "../../src/chain/receipt-reader.js";
+import type { ChainReceiptReader, ReceiptRead, ReceiptStatus } from "../../src/chain/receipt-reader.js";
 import { refuse, type Refusal } from "../../src/refusal.js";
 import { AERO_POOL, AERO_TOKEN, DAI, USDC, V4_QUOTER, WETH, WETH_USDC_PAIR } from "./intents.js";
 
@@ -22,23 +22,31 @@ export class FakeChain implements ChainNonceReader {
 /**
  * The node's receipts, by transaction hash: what a test sets is answered, any
  * other hash has no receipt (null). A hash may be set to fail, or every read
- * made to fail. Reads are counted, by hash.
+ * made to fail. Reads are counted, by hash, and batches are counted (a real
+ * reader checks the chain id once per batch). While `hold` is set, a batch
+ * answers only once it is released, as a node that hangs would.
  */
 export class FakeReceipts implements ChainReceiptReader {
   readonly statuses = new Map<string, ReceiptStatus | "fails">();
   readonly reads: Hex[] = [];
+  batches = 0;
   fails = false;
+  hold: Promise<void> | undefined;
 
   set(hash: Hex | undefined, status: ReceiptStatus | "fails"): void {
     if (hash === undefined) throw new Error("no hash to set");
     this.statuses.set(hash.toLowerCase(), status);
   }
 
-  receiptStatus(_chainId: number, hash: Hex): Promise<ReceiptStatus | null> {
-    this.reads.push(hash);
-    const status = this.statuses.get(hash.toLowerCase());
-    if (this.fails || status === "fails") return Promise.reject(new Error("fake node: the receipt could not be read"));
-    return Promise.resolve(status ?? null);
+  async receiptStatuses(_chainId: number, hashes: readonly Hex[]): Promise<ReceiptRead[]> {
+    this.batches += 1;
+    this.reads.push(...hashes);
+    if (this.hold !== undefined) await this.hold;
+    return hashes.map((hash) => {
+      const status = this.statuses.get(hash.toLowerCase());
+      if (this.fails || status === "fails") return "failed";
+      return status ?? null;
+    });
   }
 }
 

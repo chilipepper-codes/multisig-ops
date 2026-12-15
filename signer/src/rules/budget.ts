@@ -21,7 +21,7 @@
 //     commits, and the other, sent again, finds the credit already applied.
 
 import type { Address, Hex } from "viem";
-import type { ChainReceiptReader, ReceiptStatus } from "../chain/receipt-reader.js";
+import type { ChainReceiptReader } from "../chain/receipt-reader.js";
 import { BUDGETS, budgetId, decodeBudget, encodeBudget, OPEN, type Debit } from "../ledger/budget-record.js";
 import { ATTEMPT_INDEX, attemptIndexId, decodeClaim, decodeIndex, NONCE_CLAIMS, nonceClaimId } from "../ledger/records.js";
 import type { DocumentWrite, LedgerStore, StoredDocument } from "../ledger/store.js";
@@ -64,8 +64,18 @@ export function leftInWindow(debits: readonly Debit[], budget: Budget, now: Date
 
 /** At most this many open debits are looked up for one request, the newest first. */
 export const MAX_DEBITS_LOOKED_UP = 16;
-/** At most this many receipts are read for one request, across those debits. */
+/** At most this many receipts are read for one request, shared across those debits. */
 export const MAX_RECEIPT_READS = 32;
+/**
+ * The lookup's own time limit, for all of it: the ledger reads of the buys'
+ * records and one batch of receipt reads (a chain id check, then the reads in
+ * parallel), two round trips to the signer's own node. Those take well under
+ * a second on a healthy node; 2.5 seconds leaves room for a slow one, while a
+ * node that hangs delays a buy by no more than that, instead of the 10
+ * seconds of a general node read. Nothing depends on the lookup: when the
+ * limit runs out, the reads still pending count as failed reads.
+ */
+export const LOOKUP_TIME_LIMIT_MS = 2_500;
 
 /**
  * The window's debits as a buy finds them: the budget's document as read,
@@ -89,17 +99,22 @@ export async function budgetAsABuyFinds(
  * Section 5, "A buy that reverted gets its budget back". For each open debit
  * (the newest MAX_DEBITS_LOOKED_UP of them), the hashes of every transaction
  * the signer signed at its buy's nonce for its attempt are read from the
- * ledger, and their receipts from the signer's own node (at most
- * MAX_RECEIPT_READS in all, the newest debit and the newest hash first):
+ * ledger, and their receipts from the signer's own node, in one batch of at
+ * most MAX_RECEIPT_READS reads shared across the debits (receiptReads):
  *   - a receipt that says success: the debit is closed as landed, for good;
  *   - otherwise, a receipt that says reverted: the debit is credited, with
  *     that hash;
  *   - otherwise (no receipt, a read that fails, a record that cannot be
- *     read, no hash signed, a debit not looked up): it stays open.
+ *     read, no hash signed, a hash not read, a debit not looked up): it
+ *     stays open.
  * Nothing else credits. A nonce is mined once, so of the hashes signed at
  * one nonce at most one has a receipt; should a node report one success and
- * one revert there, the success wins and nothing is credited. Never throws:
- * a lookup that fails leaves the debits as they were.
+ * one revert there, the success wins and nothing is credited.
+ *
+ * All of it runs within LOOKUP_TIME_LIMIT_MS. When the limit runs out, the
+ * reads still pending are aborted and the lookup's findings are dropped:
+ * every debit is returned as it was read, and nothing that settles later is
+ * used (the lookup itself writes nothing). Never throws.
  */
 export async function lookUpOpenDebits(
   store: LedgerStore,
@@ -107,6 +122,7 @@ export async function lookUpOpenDebits(
   address: Address,
   chainId: number,
   debits: readonly Debit[],
+  timeLimitMs: number = LOOKUP_TIME_LIMIT_MS,
 ): Promise<Debit[]> {
   const open = debits
     .map((debit, index) => ({ debit, index }))
@@ -115,27 +131,81 @@ export async function lookUpOpenDebits(
     .slice(0, MAX_DEBITS_LOOKED_UP);
   if (open.length === 0) return [...debits];
 
-  const hashes = await Promise.all(open.map(({ debit }) => hashesSignedFor(store, address, chainId, debit.attemptId)));
-  const reads: { index: number; hash: Hex }[] = [];
-  for (const [i, { index }] of open.entries()) {
-    for (const hash of [...(hashes[i] as Hex[])].reverse()) {
-      if (reads.length < MAX_RECEIPT_READS) reads.push({ index, hash });
-    }
-  }
-  const statuses = await Promise.all(
-    reads.map(({ hash }) => receipts.receiptStatus(chainId, hash).catch((): ReceiptStatus | null => null)),
-  );
-
-  const found = new Map<number, Debit["outcome"]>();
-  for (const [i, { index, hash }] of reads.entries()) {
-    const status = statuses[i];
-    if (status === "success") found.set(index, { state: "landed", hash });
-    else if (status === "reverted" && found.get(index)?.state !== "landed") found.set(index, { state: "credited", hash });
-  }
-  return debits.map((debit, index) => {
-    const outcome = found.get(index);
-    return outcome === undefined ? debit : { ...debit, outcome };
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<"expired">((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve("expired");
+    }, timeLimitMs);
   });
+  try {
+    const found = await Promise.race([findOutcomes(store, receipts, address, chainId, open, controller.signal), expired]);
+    if (found === "expired") return [...debits];
+    return debits.map((debit, index) => {
+      const outcome = found.get(index);
+      return outcome === undefined ? debit : { ...debit, outcome };
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** What the reads prove, by the debit's index. Never rejects. */
+async function findOutcomes(
+  store: LedgerStore,
+  receipts: ChainReceiptReader,
+  address: Address,
+  chainId: number,
+  open: readonly { debit: Debit; index: number }[],
+  signal: AbortSignal,
+): Promise<Map<number, Debit["outcome"]>> {
+  const found = new Map<number, Debit["outcome"]>();
+  try {
+    const hashes = await Promise.all(open.map(({ debit }) => hashesSignedFor(store, address, chainId, debit.attemptId)));
+    const reads = receiptReads(
+      open.map(({ index }, i) => ({ index, newestFirst: [...(hashes[i] as Hex[])].reverse() })),
+      MAX_RECEIPT_READS,
+    );
+    if (reads.length === 0 || signal.aborted) return found;
+    const statuses = await receipts.receiptStatuses(
+      chainId,
+      reads.map(({ hash }) => hash),
+      signal,
+    );
+    for (const [i, { index, hash }] of reads.entries()) {
+      const status = statuses[i];
+      if (status === "success") found.set(index, { state: "landed", hash });
+      else if (status === "reverted" && found.get(index)?.state !== "landed") found.set(index, { state: "credited", hash });
+    }
+  } catch {
+    found.clear();
+  }
+  return found;
+}
+
+/**
+ * The reads, shared across the debits: round robin, one hash per debit per
+ * pass, the newest debit first in each pass and each debit's newest hash
+ * first, until `limit` reads are taken or every hash is. So one buy bumped
+ * many times cannot take every read from the others.
+ */
+export function receiptReads(
+  debits: readonly { index: number; newestFirst: readonly Hex[] }[],
+  limit: number,
+): { index: number; hash: Hex }[] {
+  const reads: { index: number; hash: Hex }[] = [];
+  for (let pass = 0; reads.length < limit; pass += 1) {
+    let taken = false;
+    for (const { index, newestFirst } of debits) {
+      const hash = newestFirst[pass];
+      if (hash === undefined || reads.length >= limit) continue;
+      reads.push({ index, hash });
+      taken = true;
+    }
+    if (!taken) break;
+  }
+  return reads;
 }
 
 /**
