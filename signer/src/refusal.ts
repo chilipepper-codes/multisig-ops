@@ -34,9 +34,8 @@ export const RULES = {
     "The swap's minimum output is below the signer's own quote from the token's listed pool, less the token's tolerance.",
   "listed-token-against-other-asset":
     "A listed token trades only against its listed pool's other asset, which can price it; go through that asset.",
-  "unlisted-against-unlisted":
-    "A swap of an unlisted token for another unlisted token cannot be valued; go through a stablecoin or ether.",
-  "sale-minimum-zero": "A sale of an unlisted token must carry a minimum output above zero.",
+  "sale-minimum-zero":
+    "A sale of an unlisted token, for a reserve asset or for another unlisted token, must carry a minimum output above zero.",
   "budget-exceeded": "This buy of an unlisted token would take the rolling window's spending past the budget.",
   "quote-unavailable":
     "The signer could not read the chain to price this trade (its quote, or ether's or a stablecoin's value); nothing was signed, and every way out still signs.",

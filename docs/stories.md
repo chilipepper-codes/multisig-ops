@@ -191,7 +191,7 @@ veto (story 22) and the pause (story 23). The owner keeps all three keys at home
     each accepted: the rows of the table. Stories 11, 22 and 23 end the
     trading rows and a queued entry once noticed.
 11. **I can halt all trading at once with the home key; resuming needs two
-    keys plus the delay.** The registry's pause flag, set by any role member or by the vault key or the third key (story 23), cleared through story 2's path. Setting it also sets the degen, the Hyperliquid deposit and the Kraken allowances to zero (owner, 2026-11-13; Kraken's added 2026-11-25), so a thief with the home key takes nothing more and a wrench attacker sees the legible zero of story 7; the guard refuses every call while it is set except the close of a range order, so a filled range can still be collected before the price comes back. Raising the allowances again rides the entry that clears the pause. Residual: a paused Safe cannot sell for the delay, and the pause does not reach Hyperliquid, where an agent keeps trading (story 14).
+    keys plus the delay.** The registry's pause flag, set by any role member or by the vault key or the third key (story 23), cleared through story 2's path. Setting it also sets the degen, the Hyperliquid deposit and the Kraken allowances to zero (owner, 2026-11-13; Kraken's added 2026-11-25), so a thief with the home key takes nothing more and a wrench attacker sees the legible zero of story 7; the guard refuses every call while it is set except the close of a range order, so a filled range can still be collected before the price comes back. Raising the allowances again rides the entry that clears the pause. Residual: a paused Safe cannot sell for the delay (weighed again on 2026-12-15 and kept, ADR-002 D29; the app offers a lighter stop that sets nothing on chain), and the pause does not reach Hyperliquid, where an agent keeps trading (story 14).
 12. **I hear within minutes of any whitelisting queued, any Delay entry and any trade I did not make.** The app's (owner, 2026-11-13): a scheduled job reads the Delays, Roles, the registry and the guard every few minutes and alerts on the dashboard and by push for anything I did not start; one independent channel outside the app, set up once by me on the Safe and module addresses, backs it, since a compromised app hides its own alerts. The independent channel also covers app-key executions, balance drops, loss-lock trips and the pause, a second recipient is optional, and the channel is a go-live condition per chain (ADR-002 D23). This repository keeps the event catalogue the job reads and the runbook for the independent channel. Stories 2, 9 and 10 depend on it.
 22. **I can stop a queued entry at once with one key kept away from
     home.** The vault key or the third key, alone, skips entries on both
@@ -232,6 +232,7 @@ ADR-002, Measurements and Accepted residuals).
 | Never-whitelisted holdings | Either | Up to 30% of each where the first-buy pool has history; all of it where it has none |
 | Bridge fees | Either | The per-window fee budget |
 | Hyperliquid | An agent key | The deposit allowance per window plus the balance there, within the signer's policy while it is intact |
+| Approve their own Hyperliquid agent | Home, one delay unvetoed | The balance there, traded away, and the deposit allowance per window after it |
 | Kraken | Either | The allowance per window, parked at Kraken; lost only with the Kraken login too |
 | Gas allowance | Either | A week's gas per chain |
 | Whitelist their own coin | Home, one delay unvetoed | The new-token limit per window at first; no cap after its first days |
@@ -264,8 +265,12 @@ row.
 14. **Trading on Hyperliquid needs no owner key; withdrawing back to my
     wallet needs the home key alone; leaving the Safe system needs two
     keys plus the delay.** API wallets (the owner's browser agent, the
-    app key), approved through CoreWriter by two keys, trade and cannot
-    withdraw by Hyperliquid's own rules. The app's orders pass the
+    app key) trade and cannot withdraw by Hyperliquid's own rules. I
+    approve an agent of mine with the home key alone, after the agent
+    Delay's cooldown, which I or either away key can skip; the app
+    renews its own agent, whose address is pinned in the policy
+    (2026-12-15, ADR-002 D28; every approval was two keys through the
+    Delay). The app's orders pass the
     signer's order policy, which carries a per-window loss counter. The
     role itself has no order action, and every CoreWriter payload it may
     send is checked by its version byte and action id, so an entry for
@@ -281,8 +286,10 @@ row.
     Hyperliquid-operated, so the balance there is kept at trading size;
     CoreWriter actions are fire-and-forget, so the engine confirms each
     one through the precompiles and treats "not landed" as retryable; the
-    pause does not reach Hyperliquid, so the app's stop-everything also
-    cancels open orders and sends free collateral back to the Safe.
+    pause does not reach Hyperliquid, so the app's "freeze the Safe"
+    also cancels open orders and sends free collateral back to the Safe;
+    and whoever holds the home key can approve an agent of their own,
+    which trades the balance away after an unvetoed delay.
 
 ## Exchange
 
@@ -430,7 +437,10 @@ row.
     the page that makes the seed (accepted, 2026-12-10: it is the trust a
     browser wallet without a hardware key asks). A listed token is checked
     against its pool's live price, which whoever controls the engine can
-    push first. A token is not swapped straight for another token: it goes
-    through a stablecoin or ETH. A stuck transaction is retried with
+    push first. A listed token is swapped only against its pool's other
+    asset; an unlisted token is swapped for a stablecoin or ETH, or
+    straight for another unlisted token, and only a buy with a
+    stablecoin or ETH uses the budget. A buy that reverted gives its
+    budget back (2026-12-15, ADR-002 D27). A stuck transaction is retried with
     higher fees up to a ceiling, then shown to me with a cancel (ADR-003).
     I fund it only with what I am trading.

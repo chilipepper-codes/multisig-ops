@@ -662,7 +662,9 @@ session notes):
     moves), and the guard refuses every call but the range close while it
     is set (a filled range must stay collectable; 2026-11-11); clearing
     it, and raising the allowances again, is the owner's, two keys through
-    the Delay, in one entry. It is what bounds a compromised
+    the Delay, in one entry (the wait was weighed against clearing with two
+    keys at once on 2026-12-15, and kept: ADR-002 D29). It is what bounds
+    a compromised
     app key the moment the owner notices, since removing a role member is
     a two-key change. **Who may call it** (ADR-002 D11): the registry
     accepts debits only from the guard, the guard acts only for its Safe,
@@ -1022,9 +1024,13 @@ session notes):
   (action 1; the 2026-11-05 text left it open "if the owner wants the
   Safe itself to trade"): an order placed through CoreWriter is an EVM
   transaction the signer's Hyperliquid order policy never sees. Add API
-  wallet (action 9), set abstraction (16) and anything
+  wallet (action 9) is allowed to it for one address and one name, the
+  app's own agent, both pinned (amended 2026-12-15, ADR-002 D28); for any
+  other agent it goes through the agent Delay below. Set abstraction
+  (16) and anything
   else is two-key through the Delay. The must-fail list for this policy:
-  spot send (6), vault transfer (2), add API wallet (9), approve builder
+  spot send (6), vault transfer (2), add API wallet (9) for another
+  address or under another name, approve builder
   fee (12), send asset to another destination, a limit order (1), a
   payload with trailing data, a payload with another version byte. The
   Hyperliquid side therefore needs
@@ -1036,8 +1042,20 @@ session notes):
   the caller. Trading through CoreWriter under an on-chain list of liquid
   perps, so that the chain enforces the market list, is a roadmap idea at
   the back of the list.
-- **Trading is by API wallets**, approved through CoreWriter by two keys:
-  the owner's own agent and the app's KMS key. API wallets cannot
+- **The agent Delay** (owner, 2026-12-15; ADR-002 D28): a second Delay
+  on HyperEVM, on the whitelisting Delay's terms (the home Ledger its
+  only module, the same cooldown, the funded Safe its owner, a skip by
+  the home key or by either away key, an alert when an entry is queued).
+  Its target is the Roles modifier, where it holds one role whose only
+  permission is the add-API-wallet action. So the home key alone can
+  approve an agent, after the cooldown, and can queue nothing else
+  there. It adds no code of ours: a stock Delay and one more role. To
+  prove on a fork with its own must-fail list (phase 9).
+- **Trading is by API wallets**, approved through CoreWriter: the
+  owner's own agent, by the home key through the agent Delay, and the
+  app's KMS key, set up with the policy and renewed by the app itself
+  (amended 2026-12-15, ADR-002 D28; every approval was two keys through
+  the Delay). API wallets cannot
   withdraw by Hyperliquid's own rules; the engine signs orders with the
   KMS key off-chain exactly as before. Three facts bind the owner's agent
   (researched 2026-11-12): an agent is only a signer, and every read needs
@@ -1049,7 +1067,8 @@ session notes):
   Hyperliquid's own frontend uses, approving a new unnamed agent
   deregisters the previous one, and agents expire, so the CoreWriter
   approval is redone on a schedule and carries a name where the interface
-  allows. Which interface the owner trades in is a testnet question
+  allows: the app redoes its own, and the owner's is queued by the home
+  key a cooldown ahead of its expiry. Which interface the owner trades in is a testnet question
   (roadmap phase 9): Hyperliquid's own interfaces are built for an agent
   the master approves in the browser, which a Safe cannot sign, so each
   option has to be tried.
@@ -1082,8 +1101,10 @@ session notes):
 - **The pause does not reach Hyperliquid** (amended 2026-11-25, ADR-002
   D15). The registry's pause stops the guard on the EVM chains; nothing
   on HyperEVM reads it, and an approved API wallet keeps trading the
-  balance while the Safe is paused. Replacing an agent is two keys
-  through the Delay. So the app's stop-everything also cancels the open
+  balance while the Safe is paused. An agent cannot be taken away at
+  once: a new one is the home key's after the agent Delay's cooldown.
+  So the app's second stop, "freeze the Safe" (ADR-002 D29; it was the
+  one "stop everything"), also cancels the open
   orders and sends the free collateral back to the Safe, with the
   transfers above, which a role key can send at once; what open
   positions hold as margin stays until they are closed.
@@ -1207,8 +1228,8 @@ session notes):
   one key with a seed: it is made in the owner's browser at creation,
   shown once to be written down, and imported into the HSM, so the wallet
   outlives the cloud account (owner, 2026-11-26 and 2026-11-27). How the signer is built, and what that added to these rules
-  on 2026-12-10 (the refusal of a token against a token, the stuck-transaction rule, the fee bound per transaction with no count of transactions, the approval reset for known spenders only, the wallet created in the app and what that
-  accepts), is ADR-003 and ADR-002 D26's amendment. Its EVM-side checks of the first draft (an allowlist, caps, a
+  on 2026-12-10 (the refusal of a listed token against anything but its pool's other asset, the stuck-transaction rule, the fee bound per transaction with no count of transactions, the approval reset for known spenders only, the wallet created in the app and what that
+  accepts), and on 2026-12-15 (an unlisted token signed against another, a reverted buy's budget given back), is ADR-003 and ADR-002 D26's amendment and D27. Its EVM-side checks of the first draft (an allowlist, caps, a
   price check) duplicated Roles, the registry's limits and the guard's
   checks and are dropped: on EVM the chain is the policy. What it keeps,
   because nothing else can do it: **never send twice**, one nonce per
@@ -1442,7 +1463,8 @@ session notes):
   supported chains and through the app's panel on Robinhood Chain; bridges
   the same way; Hyperliquid deposits, and withdrawals back to the Safe,
   from the app; Hyperliquid trading with the browser agent; whitelisting
-  a token, a reference, a factory, a router or a feed, after the delay.
+  a token, a reference, a factory, a router or a feed, or approving a
+  Hyperliquid agent, after the delay.
   **Rare, with
   two keys:** moving anything out of the Safe beyond the allowances,
   widening the policy, clearing the pause, adding a chain (two owners of
@@ -1451,8 +1473,10 @@ session notes):
   cooldown). **One key kept away from home, at once:** skipping a queued
   entry, setting the pause. **Rarest, with all three keys:** the
   break-glass withdrawal, shortening a cooldown. With the gas top-up
-  automatic and new chains by two keys, the vault key is needed about
-  once a quarter, to renew the Hyperliquid agents, and the third key only
+  automatic, new chains by two keys, and the Hyperliquid agents renewed
+  by the app and by the home key (2026-12-15, ADR-002 D28; renewing them
+  was the vault key's one routine use, about once a quarter), the vault
+  key has no routine use, and the third key is needed only
   in an emergency (owner, 2026-11-25).
 - **Changing the policy.** Narrowing is one key, at once. Additions (a
   token with its reference, a further reference, a factory, a router, a

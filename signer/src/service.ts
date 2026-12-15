@@ -23,7 +23,8 @@ import type { Logger } from "./log.js";
 import type { AccountPolicy, WayOutKind } from "./policy/policy.js";
 import { isRefusal, refuse, type Refusal } from "./refusal.js";
 import type { NeverSendTwice } from "./rules/never-send-twice.js";
-import { leftInWindow, readBudget } from "./rules/budget.js";
+import { budgetAsABuyFinds, leftInWindow } from "./rules/budget.js";
+import type { ChainReceiptReader } from "./chain/receipt-reader.js";
 import type { ListedToken, RouterConfig } from "./trade-config.js";
 import type { SigningKey } from "./kms/signing-key.js";
 import {
@@ -76,8 +77,10 @@ export interface ServiceParts {
   readonly keys: ReadonlyMap<string, SigningKey>;
   readonly policyFor: (account: AccountConfig) => AccountPolicy;
   readonly neverSendTwice: NeverSendTwice;
-  /** For recording ways out only; the trade rules reach it through neverSendTwice. */
+  /** For recording ways out, and the account view's budget; the trade rules reach it through neverSendTwice. */
   readonly ledgerStore: LedgerStore;
+  /** For the account view's budget: the same receipt lookups a buy makes. */
+  readonly chainReceipts: ChainReceiptReader;
   readonly logger: Logger;
   readonly now: () => Date;
 }
@@ -128,11 +131,23 @@ export class SignerService {
     };
   }
 
-  /** The budget left in the window, or null when the ledger cannot be read: the view never fails on it. */
+  /**
+   * The budget left in the window as a buy would find it (section 5): the
+   * same lookups of the open debits, a reverted buy credited, and nothing
+   * written. Null when the ledger cannot be read: the view never fails on it.
+   */
   private async budgetLeft(account: AccountConfig, chain: ChainConfig): Promise<string | null> {
     try {
-      const { debits } = await readBudget(this.parts.ledgerStore, account.address, chain.chainId);
-      return leftInWindow(debits, chain.trade.budget, this.parts.now()).toString();
+      const now = this.parts.now();
+      const { debits } = await budgetAsABuyFinds(
+        this.parts.ledgerStore,
+        this.parts.chainReceipts,
+        account.address,
+        chain.chainId,
+        chain.trade.budget,
+        now,
+      );
+      return leftInWindow(debits, chain.trade.budget, now).toString();
     } catch {
       return null;
     }

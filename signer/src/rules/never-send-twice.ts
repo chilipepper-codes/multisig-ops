@@ -16,8 +16,9 @@
 //                 fees higher; the record is rewritten before the key is asked;
 //               - finds free nonces: the claims are created, all in one commit,
 //                 with the "must not exist" precondition, together with the
-//                 buy's budget debit when there is one (budget.ts), after
-//                 checking that
+//                 buy's budget debit when there is one (budget.ts, which
+//                 first looks up the window's open debits for a reverted
+//                 buy's credit), after checking that
 //                 - no attempt of the request is held at any other nonce,
 //                   consumed or not: the signer cannot tell whether the
 //                   attempt's own transaction consumed it, so a resumed trade
@@ -32,6 +33,7 @@
 
 import type { Address, Hex } from "viem";
 import type { ChainNonceReader } from "../chain/nonce-reader.js";
+import type { ChainReceiptReader } from "../chain/receipt-reader.js";
 import { transactionContentHash, intentHash, type Intent } from "../intent.js";
 import {
   ATTEMPT_INDEX,
@@ -47,6 +49,7 @@ import {
   NONCE_CLAIMS,
   nonceClaimId,
   type NonceClaim,
+  withSigned,
 } from "../ledger/records.js";
 import { LedgerUnavailable, type DocumentWrite, type LedgerStore, type StoredDocument } from "../ledger/store.js";
 import { refuse, type Refusal } from "../refusal.js";
@@ -72,6 +75,8 @@ export class NeverSendTwice {
   constructor(
     private readonly store: LedgerStore,
     private readonly chainNonces: ChainNonceReader,
+    /** For a reverted buy's credit, looked up before a buy is debited (budget.ts). */
+    private readonly receipts: ChainReceiptReader,
     private readonly now: () => Date,
   ) {}
 
@@ -152,7 +157,9 @@ export class NeverSendTwice {
     if (intent.maxFeePerGas <= held.maxFeePerGas || intent.maxPriorityFeePerGas <= held.maxPriorityFeePerGas) {
       return refuse("replacement-fees-not-higher");
     }
-    const record = claimFromIntent(intent, this.now().toISOString());
+    // The hashes signed at this nonce before are kept: any of them may be
+    // the one the chain mines, and a reverted buy's credit looks them all up.
+    const record = claimFromIntent(intent, this.now().toISOString(), held.signedHashes);
     const result = await this.store.commit([
       { collection: NONCE_CLAIMS, id: recordId, data: encodeClaim(record), precondition: { version: document.version } },
     ]);
@@ -225,7 +232,7 @@ export class NeverSendTwice {
     let budgetWrite: DocumentWrite | undefined;
     if (debit !== undefined) {
       const swap = intents.at(-1) as Intent;
-      const write = await debitWrite(this.store, address, chainId, swap.attemptId, debit, now);
+      const write = await debitWrite(this.store, this.receipts, address, chainId, swap.attemptId, debit, now);
       if ("result" in write) return write;
       budgetWrite = write;
     }
@@ -279,7 +286,7 @@ export class NeverSendTwice {
       writes.push({
         collection: NONCE_CLAIMS,
         id: entry.recordId,
-        data: encodeClaim({ ...entry.record, signed: transaction }),
+        data: encodeClaim(withSigned(entry.record, transaction)),
         precondition: { version: entry.version },
       });
     }

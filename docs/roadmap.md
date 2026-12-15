@@ -82,10 +82,10 @@ repository's side:
 | 3. The Safes | Create the system on a testnet with three test keys; run the verifier page; queue a two-key action and veto it with one key; add a second chain with two keys | Fork harness; bootstrap contract; setup plan; both Delays with expiration; veto role; verifier page |
 | 4. Guarded swaps by hand | Whitelist a token on testnet; swap both ways with the Ledger; see a refused trade with its reason; pause; clear the pause with two keys | Registry; guard swap; approver; v3-style adapter; whitelisting with the factory list and references; removal; pause and pause role; must-fail list |
 | 5. Limits | Trip the loss lock; buy an unlisted token under the allowance; withdraw the allowance; whitelist a v4-only token and meet its buy limit; watch a feed fall back | Loss lock and measured book; new-token limit; degen path, allowance and sale-only reference; allowance withdrawal; weak references and their buy limit; feed check; remaining adapters |
-| 6. The app key | Arm a TWAP on testnet without touching the Ledger; stop everything; receive alerts; see the gas top-up | Signer (test instance, test key); app key in the role; gas allowance; event catalogue |
+| 6. The app key | Arm a TWAP on testnet without touching the Ledger; freeze the Safe from the app; receive alerts; see the gas top-up | Signer (test instance, test key); app key in the role; gas allowance; event catalogue |
 | 7. Moving funds | Bridge between two testnets; meet the fee cap; a Kraken deposit on a fork | Bridge function with its rules, chain list and fee budget; Kraken allowance |
 | 8. Range orders through the Safe | Arm a ladder on a testnet Safe and watch it reload by itself, resting far from the price too | Range open and close in the guard; position manager policy; NFT refusals |
-| 9. Hyperliquid | Deposit within the allowance on testnet; trade through an agent; withdraw back; stop-everything empties free collateral | HyperEVM Safe; CoreWriter policy with action checks; deposit function; signer's order policy and loss counter; testnet soak |
+| 9. Hyperliquid | Deposit within the allowance on testnet; trade through an agent; approve an agent with the home key after the delay, and veto one; withdraw back; "freeze the Safe" empties free collateral | HyperEVM Safe; CoreWriter policy with action checks; the agent Delay and its role; deposit function; signer's order policy and loss counter; testnet soak |
 | 10. Go-live | Small real funds on Robinhood Chain first; keys to their places; Hyperliquid last | Audit and its fixes; source verified; the Safe's app key in the signer's project; independent alerts per chain |
 
 What each phase builds here, in detail (phase 1 is the tracker's alone):
@@ -219,7 +219,10 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    action; a CCTP deposit through the guard from a Base Sepolia Safe, the
    recipient pinned by it and the allowance debited, credited to the
    Safe, the forwarder hook from Base confirmed; an API wallet approved
-   through CoreWriter by two keys, then trading through it under the
+   through CoreWriter by the home key through the agent Delay (ADR-002
+   D28: the entry waits its cooldown, an away key skips one, and any
+   other call queued there reverts when executed), the app's own agent
+   approved again by a role call, then trading through it under the
    signer's order policy and loss counter; a class transfer and a send
    asset as role calls back to the HyperEVM Safe and a pinned CCTP burn
    to the Base Safe; every action confirmed through the precompiles, the
