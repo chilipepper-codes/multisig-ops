@@ -322,7 +322,15 @@ A bundle's documents are created in one commit, all or none.
     `GET /v1/accounts/{account}` is what a buy would find: it does the
     same lookups and writes nothing.
   - A read that fails credits nothing, and refuses nothing that would
-    have passed without it.
+    have passed without it. A receipt is read strictly: for that hash, in
+    a block, with a status of success or reverted; anything else is a
+    failed read. Should the node report one success and one revert at
+    one nonce, the buy counts as landed.
+  - The work is bounded: at most 16 open debits and 32 receipts are
+    looked up per request, the newest first. A debit past the bound
+    keeps counting.
+  - The credit trusts the signer's own node, as the quote does: a node
+    that lies about receipts gives the budget back at will.
   - Why. A slippage revert is routine on a thin token. Its retry is a new
     attempt and is debited again, so a buy that reverted twice used three
     times its size of the budget.
@@ -688,6 +696,11 @@ read.
 - What an HSM key costs a month. Not read.
 - How each first chain's node reports a reverted swap in its receipt (the
   status field and its value), read on the fork; the credit rests on it.
+  Read on 2026-12-15 on anvil loaded with Robinhood Chain's and Base's
+  states: a reverted swap's receipt has status `0x0`, a success `0x1`,
+  and a signature replaced by its fee bump has no receipt
+  (`signer/test/fork/receipts.test.ts`). A live node's answer was not
+  read; one that differs fails the strict read and credits nothing.
 
 ## Consequences
 
