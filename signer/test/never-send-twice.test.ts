@@ -5,7 +5,7 @@ import { parseTransaction, recoverTransactionAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import { unsignedTransaction, type Intent } from "../src/intent.js";
-import { ATTEMPT_INDEX, attemptIndexId, CONTENT_INDEX, contentIndexId, decodeClaim, encodeClaim, NONCE_CLAIMS, nonceClaimId, claimFromIntent } from "../src/ledger/records.js";
+import { ATTEMPT_INDEX, attemptIndexId, CONTENT_INDEX, contentIndexId, decodeClaim, encodeClaim, NONCE_CLAIMS, nonceClaimId, claimFromIntent, withSigned } from "../src/ledger/records.js";
 import type { Signed } from "../src/service.js";
 import { transactionContentHash } from "../src/intent.js";
 import { ANVIL_KEY_0 } from "./support/anvil.js";
@@ -102,7 +102,7 @@ describe("the claim is written before the key is asked", () => {
     h.store.commit = (writes) => {
       commits += 1;
       if (commits === 2) {
-        h.store.put(NONCE_CLAIMS, id, encodeClaim({ ...claimFromIntent(intent, "t"), signed: storedByTheOther }));
+        h.store.put(NONCE_CLAIMS, id, encodeClaim(withSigned(claimFromIntent(intent, "t"), storedByTheOther)));
       }
       return original(writes);
     };
@@ -143,6 +143,43 @@ describe("a replacement", () => {
     expect(await sign(h, [trade(higher)])).toEqual(replaced);
     expect(await h.service.sign([trade()])).toMatchObject({ rule: "replacement-fees-not-higher" });
     expect(h.key.signCalls).toBe(2);
+  });
+
+  it("keeps the hash of every transaction signed at the nonce, oldest first (2026-12-15)", async () => {
+    const h = await harness(testPolicy());
+    const first = await sign(h, [trade()]);
+    expect(record(h, 7)?.signedHashes).toEqual([first.transactions[0]?.hash]);
+    const second = await sign(h, [trade(higher)]);
+    const third = await sign(h, [trade({ maxFeePerGas: 4_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n })]);
+    const hashes = [first, second, third].map((result) => result.transactions[0]?.hash);
+    expect(new Set(hashes).size).toBe(3);
+    expect(record(h, 7)?.signedHashes).toEqual(hashes);
+    expect(record(h, 7)?.signed?.hash).toBe(hashes[2]);
+    // The same intent again adds nothing.
+    await sign(h, [trade({ maxFeePerGas: 4_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n })]);
+    expect(record(h, 7)?.signedHashes).toEqual(hashes);
+  });
+
+  it("keeps the earlier hashes while a replacement is claimed and not yet signed", async () => {
+    const h = await harness(testPolicy());
+    const first = await sign(h, [trade()]);
+    h.key.mode = "fails";
+    expect(await h.service.sign([trade(higher)])).toMatchObject({ rule: "key-unavailable" });
+    expect(record(h, 7)).toMatchObject({ signed: undefined, signedHashes: [first.transactions[0]?.hash] });
+    h.key.mode = "low-s";
+    const second = await sign(h, [trade(higher)]);
+    expect(record(h, 7)?.signedHashes).toEqual([first.transactions[0]?.hash, second.transactions[0]?.hash]);
+  });
+
+  it("replaces a record written before the list existed, keeping its one hash", async () => {
+    const h = await harness(testPolicy());
+    const first = await sign(h, [trade()]);
+    const id = nonceClaimId(WALLET, CHAIN, 7);
+    const current = h.store.documents.get(`${NONCE_CLAIMS}/${id}`)?.data ?? {};
+    h.store.put(NONCE_CLAIMS, id, Object.fromEntries(Object.entries(current).filter(([field]) => field !== "signedHashes")));
+    expect(record(h, 7)?.signedHashes).toEqual([first.transactions[0]?.hash]);
+    const second = await sign(h, [trade(higher)]);
+    expect(record(h, 7)?.signedHashes).toEqual([first.transactions[0]?.hash, second.transactions[0]?.hash]);
   });
 
   it("is refused when the priority fee alone is not higher, or the gas limit changes", async () => {

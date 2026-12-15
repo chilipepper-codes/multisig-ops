@@ -47,6 +47,7 @@ import {
   NONCE_CLAIMS,
   nonceClaimId,
   type NonceClaim,
+  withSigned,
 } from "../ledger/records.js";
 import { LedgerUnavailable, type DocumentWrite, type LedgerStore, type StoredDocument } from "../ledger/store.js";
 import { refuse, type Refusal } from "../refusal.js";
@@ -152,7 +153,9 @@ export class NeverSendTwice {
     if (intent.maxFeePerGas <= held.maxFeePerGas || intent.maxPriorityFeePerGas <= held.maxPriorityFeePerGas) {
       return refuse("replacement-fees-not-higher");
     }
-    const record = claimFromIntent(intent, this.now().toISOString());
+    // The hashes signed at this nonce before are kept: any of them may be
+    // the one the chain mines, and a reverted buy's credit looks them all up.
+    const record = claimFromIntent(intent, this.now().toISOString(), held.signedHashes);
     const result = await this.store.commit([
       { collection: NONCE_CLAIMS, id: recordId, data: encodeClaim(record), precondition: { version: document.version } },
     ]);
@@ -279,7 +282,7 @@ export class NeverSendTwice {
       writes.push({
         collection: NONCE_CLAIMS,
         id: entry.recordId,
-        data: encodeClaim({ ...entry.record, signed: transaction }),
+        data: encodeClaim(withSigned(entry.record, transaction)),
         precondition: { version: entry.version },
       });
     }
