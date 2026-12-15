@@ -131,7 +131,6 @@ function forkConfig(chainId: number): { account: AccountConfig; chain: ChainConf
     tradeMaxGas: 3_000_000n,
     wayOutMaxFeePerGasWei: MAX_FEE * 2n,
     wayOutMaxGas: GAS,
-    wayOutMaxPerHour: 100,
     revokeOnlySpenders: [FORK_REVOKE_ONLY_SPENDER],
     nodeEndpointSecret: "signer-node-fork",
     trade: {

@@ -9,10 +9,8 @@
 // number per chain in the configuration. Past it a way out is refused, still
 // without the ledger, the chain or a price.
 //
-// Two later rules keep to the same dependencies (owner, 2026-12-10). Ways out
-// are counted per hour in the service's own memory, and past the count one is
-// refused (test/way-out-count.test.ts); nothing here reaches the count. And
-// an approval reset is a way out only for a spender the configuration knows
+// A later rule keeps to the same dependencies (owner, 2026-12-10): an
+// approval reset is a way out only for a spender the configuration knows
 // (test/ways-out.test.ts); the resets here are for known spenders.
 //
 // Every way out of section 6's first table is tried against every ledger

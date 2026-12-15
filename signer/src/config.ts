@@ -42,12 +42,6 @@ export interface ChainConfig {
   readonly wayOutMaxFeePerGasWei: bigint;
   readonly wayOutMaxGas: bigint;
   /**
-   * How many ways out the wallet may sign on this chain in any rolling hour
-   * (section 5, "Ways out are counted"; owner, 2026-12-10). Counted in the
-   * service's memory (rules/way-out-count.ts).
-   */
-  readonly wayOutMaxPerHour: number;
-  /**
    * Spenders an approval reset is signed for besides the listed routers and
    * their Permit2 (section 6, "The approval reset is signed for known
    * spenders only"): routers taken off the list since, kept for revoking only.
@@ -164,17 +158,12 @@ function readChain(json: unknown, where: string, accountAddress: Address): Chain
     throw new InvalidInput(`${where}.destinations must not hold the wallet's own address`);
   }
   const fees = readFeeBounds(raw, where);
-  const wayOutMaxPerHour = safeInteger(raw.wayOutMaxPerHour, 1, `${where}.wayOutMaxPerHour`);
-  if (wayOutMaxPerHour > MAX_WAY_OUTS_PER_HOUR) {
-    throw new InvalidInput(`${where}.wayOutMaxPerHour must be at most ${MAX_WAY_OUTS_PER_HOUR}`);
-  }
   const trade = readTradeConfig(raw, where);
   return {
     chainId: safeInteger(raw.chainId, 1, `${where}.chainId`),
     name: matching(raw.name, ID, `${where}.name`),
     destinations,
     ...fees,
-    wayOutMaxPerHour,
     revokeOnlySpenders: readRevokeOnlySpenders(raw, trade, where),
     trade,
     nodeEndpointSecret: matching(raw.nodeEndpointSecret, SECRET_NAME, `${where}.nodeEndpointSecret`),
@@ -189,7 +178,6 @@ const CHAIN_FIELDS = [
   "tradeMaxGas",
   "wayOutMaxFeePerGasWei",
   "wayOutMaxGas",
-  "wayOutMaxPerHour",
   "revokeOnlySpenders",
   "nodeEndpointSecret",
   ...TRADE_FIELDS,
@@ -221,9 +209,6 @@ function readFeeBounds(
   if (wayOutMaxGas < MIN_GAS) throw new InvalidInput(`${where}.wayOutMaxGas must be at least ${MIN_GAS}`);
   return { tradeMaxFeePerGasWei, tradeMaxGas, wayOutMaxFeePerGasWei, wayOutMaxGas };
 }
-
-/** One way out a second on average: far above any evacuation, and a bound on a typo. */
-const MAX_WAY_OUTS_PER_HOUR = 3_600;
 
 /**
  * The spenders kept for revoking only. An address that is already a known

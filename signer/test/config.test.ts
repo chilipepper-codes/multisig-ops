@@ -31,7 +31,6 @@ describe("parseConfig", () => {
     expect(config.accounts[0]?.chains[0]?.tradeMaxGas).toBe(1_000_000n);
     expect(config.accounts[0]?.chains[0]?.wayOutMaxFeePerGasWei).toBe(1_000_000_000_000n);
     expect(config.accounts[0]?.chains[0]?.wayOutMaxGas).toBe(200_000n);
-    expect(config.accounts[0]?.chains[0]?.wayOutMaxPerHour).toBe(100);
     expect(config.accounts[0]?.chains[0]?.revokeOnlySpenders).toEqual([REVOKE_ONLY_SPENDER]);
     const trading = findAccount(config, "trading");
     expect(trading?.id).toBe("trading");
@@ -74,11 +73,6 @@ describe("parseConfig", () => {
     ["a gas cap above 64 bits", (c) => { chain(c).wayOutMaxGas = (2n ** 64n).toString(); }],
     // A cancel must be able to replace a trade stuck at the trade's ceiling (+10%).
     ["a way out's fee ceiling under 110% of the trade's", (c) => { chain(c).wayOutMaxFeePerGasWei = "109999999999"; }],
-    ["no count of ways out", (c) => { delete chain(c).wayOutMaxPerHour; }],
-    ["a count of ways out of zero", (c) => { chain(c).wayOutMaxPerHour = 0; }],
-    ["a count of ways out that is not a whole number", (c) => { chain(c).wayOutMaxPerHour = 1.5; }],
-    ["a count of ways out as a string", (c) => { chain(c).wayOutMaxPerHour = "100"; }],
-    ["a count of ways out above one a second", (c) => { chain(c).wayOutMaxPerHour = 3_601; }],
     ["no revoke-only spenders", (c) => { delete chain(c).revokeOnlySpenders; }],
     ["revoke-only spenders that are not a list", (c) => { chain(c).revokeOnlySpenders = REVOKE_ONLY_SPENDER; }],
     ["a revoke-only spender that is not an address", (c) => { chain(c).revokeOnlySpenders = ["0x1234"]; }],

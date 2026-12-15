@@ -1,6 +1,6 @@
 // The ways out of the trading wallet (ADR-003 section 6, first table; ADR-002
 // D26). Always signed: they depend only on the caller check, the configuration
-// loaded at start, the count of ways out in the service's memory, and the key.
+// loaded at start, and the key.
 //
 // | Intent                                | Recognised by                                         |
 // |---------------------------------------|-------------------------------------------------------|

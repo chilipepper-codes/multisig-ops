@@ -13,7 +13,6 @@ export const FEE_CEILING = 100_000_000_000n; // 100 gwei
 export const TRADE_GAS_CAP = 1_000_000n;
 export const WAY_OUT_FEE_CEILING = 1_000_000_000_000n; // 1,000 gwei
 export const WAY_OUT_GAS_CAP = 200_000n;
-export const WAY_OUT_MAX_PER_HOUR = 100;
 export const ROUTER: Address = getAddress("0x00000000000000000000000000000000000000aa");
 export const TOKEN: Address = getAddress("0x00000000000000000000000000000000000000bb");
 

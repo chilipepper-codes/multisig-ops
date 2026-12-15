@@ -25,7 +25,6 @@
           "tradeMaxGas": "1000000",
           "wayOutMaxFeePerGasWei": "1000000000000",
           "wayOutMaxGas": "300000",
-          "wayOutMaxPerHour": 100,
           "revokeOnlySpenders": [],
           "routers": [
             {
@@ -58,7 +57,6 @@
           "tradeMaxGas": "1000000",
           "wayOutMaxFeePerGasWei": "500000000000",
           "wayOutMaxGas": "300000",
-          "wayOutMaxPerHour": 100,
           "revokeOnlySpenders": [],
           "routers": [],
           "reserveAssets": [],
