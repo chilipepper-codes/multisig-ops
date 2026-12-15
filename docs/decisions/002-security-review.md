@@ -53,8 +53,10 @@ of the book, most of them within the hour and several with no delay at all:
   verification ran in the app that built the transaction**.
 
 Nothing was built, so each fix is a change to the specification. The
-decisions below are numbered D1 to D25; ADR-001's amended passages cite
-them. The value at risk that remains is the table in
+decisions below are numbered D1 to D29; ADR-001's amended passages cite
+them. D26 was added after the review. D27 to D29 are of 2026-12-15, when
+every control was weighed for what it costs the owner against what it
+protects. The value at risk that remains is the table in
 [`docs/stories.md`](../stories.md) ("Value at risk"); the conditions under
 which a genuine trade is refused are in portfolio-tools'
 `docs/execution-stories.md`.
@@ -519,12 +521,13 @@ which a genuine trade is refused are in portfolio-tools'
   Must-fail cases: spot send, vault transfer, add API wallet, approve
   builder fee, send asset to another destination, trailing data.
 - The role keeps the two transfers back to the Safe and the cancels. It has
-  no order action; agent approval stays two keys through the delay. The app
+  no order action; agent approval stays two keys through the delay
+  (changed on 2026-12-15: D28). The app
   trades as an API wallet under the signer's policy, which gains a
   per-window loss counter.
 - The pause does not reach Hyperliquid: an agent keeps trading. The stories
-  say so, and the app's stop-everything also cancels open orders and sends
-  free collateral back to the Safe.
+  say so, and the app's stop-everything ("freeze the Safe" since D29) also
+  cancels open orders and sends free collateral back to the Safe.
 - Roadmap idea, at the back of the list: trading through CoreWriter under
   an on-chain list of liquid perps, so that the chain enforces the market
   list.
@@ -787,7 +790,8 @@ which a genuine trade is refused are in portfolio-tools'
   - A swap of an unlisted token for another unlisted token is refused, and
     so is a listed token against anything but its listed pool's other
     asset: neither can be valued or priced. Such a trade goes through a
-    stablecoin or ether, in two swaps.
+    stablecoin or ether, in two swaps. (The first of the two refusals was
+    dropped on 2026-12-15: D27.)
   - The listed token's quote is the pool's live price, not an average, so
     whoever controls the engine can push the pool first. Accepted for
     phase 2; the short-average check comes with the first v3-style pool
@@ -797,7 +801,8 @@ which a genuine trade is refused are in portfolio-tools'
     ceiling, which the signer holds too for trades; then the order pauses
     and the owner may cancel. A way out stands outside these rules and
     the ledger, and a cancel is signed at any nonce.
-  - The budget is debited once per attempt, on a rolling window.
+  - The budget is debited once per attempt, on a rolling window. (A buy
+    that reverted is credited back since 2026-12-15: D27.)
   - A way out has a bound of its own, a fixed number in the signer's
     configuration that reads no price, no chain and no ledger: a fee
     ceiling with a gas cap (owner, 2026-12-10). Past it the owner signs
@@ -858,6 +863,117 @@ which a genuine trade is refused are in portfolio-tools'
   PoolManager, Quoter and Universal Router are deployed on Robinhood Chain
   and on Base; no Robinhood Chain testnet is listed, so that chain is
   tested on a private fork.
+
+### D27. The trading wallet: an unlisted token against another, and a reverted buy's budget (owner, 2026-12-15)
+
+- **Was.** The signer refused a swap of an unlisted token for another
+  unlisted token, and debited a buy when it was signed, whether or not it
+  landed (D26, ADR-003).
+- **An unlisted token is signed against another unlisted token**, on the
+  app's minimum, which must be above zero, with nothing debited.
+  - The refusal bounded nothing. An unlisted holding can already be sold
+    for a reserve asset through any pool the app names, at any minimum
+    above zero: that is D26's residual "unlisted holdings sold for too
+    little". Swapping the holding for the attacker's coin loses the same
+    holding and no more.
+  - The budget is not weakened. No reserve asset is spent in such a swap,
+    and reserve assets still leave only through a buy, which is debited.
+  - What it cost: two swaps where one would do, and the second was a buy,
+    so moving from one unlisted token to another used the budget that is
+    meant to bound a compromised app.
+  - The other refusal stays: a listed token against anything but its
+    pool's other asset. Without it a listed token would leave unpriced.
+- **A buy that reverted gets its budget back.**
+  - The proof asked for: a receipt, from the signer's own node, for a
+    transaction the signer signed for that buy, saying it reverted. A
+    nonce is mined once, so no other signature of that buy can land
+    after. The record keeps every hash signed at the nonce for this.
+  - Nothing else credits: not a missing transaction, not a nonce consumed
+    by a transaction the signer cannot name. A failed read credits
+    nothing.
+  - What it cost before: a slippage revert is routine on a thin token, and
+    its retry was debited again.
+  - Residual, accepted: a reorganisation after the credit lets that buy
+    through twice. On the first chains only the sequencer could do it;
+    before Ethereum the credit waits for a finalized block (ADR-003,
+    section 5).
+
+### D28. Hyperliquid agents: a new one by the home key after the whitelisting delay (owner, 2026-12-15)
+
+- **Was.** Every approval of an API wallet (CoreWriter action 9) took two
+  keys through the Delay, and was redone each time an agent expired. By
+  ADR-001's own count that was the one routine use of the vault key,
+  about once a quarter.
+- **What it protected.** A trader-role key approving an agent of its own,
+  which then trades the Hyperliquid balance away against the attacker's
+  own orders. The prize is the balance there and the deposit allowance
+  per window after it.
+- **Why two keys was more than the rest of the design asks.**
+  - The owner's own agent is a software key, on a phone or in a browser
+    (ADR-001). A wrench at home, or malware on that device, already holds
+    an approved agent. Two keys for the approval did not protect the
+    balance from either.
+  - The home key alone can whitelist a coin of its own and, after the
+    whitelisting delay, buy it up to the new-token limit, and without a
+    cap after the token's first days. That is accepted (ADR-001, "The
+    whitelisting attack is accepted"). An agent of the home key's own,
+    after the same delay and under the same veto and alerts, reaches a
+    smaller prize.
+- **Decision.**
+  - **A new agent: the home key alone, after a delay.** HyperEVM gets a
+    second Delay, the agent Delay, on the whitelisting Delay's terms: its
+    only module is the home Ledger, its cooldown is the whitelisting
+    cooldown, the funded Safe owns it (D17), an entry can be skipped by
+    the home key or by either away key, and an alert goes out when one
+    is queued. The owner's own agent, which changes with the browser or
+    the phone that holds it, is approved and renewed this way.
+  - **The app renews its own agent itself.** The trader role may send
+    the add-API-wallet action for one address and one name, the app's,
+    both pinned in the policy at setup. Approving again an agent that is
+    already approved gives it nothing it did not have. A different
+    address for the app is a policy change: two keys through the Delay.
+  - Every other CoreWriter action outside D15's list stays two keys
+    through the Delay.
+- **Construction: no custom code, as on the rest of the Hyperliquid
+  side.** The agent Delay's target is the Roles modifier, not the Safe.
+  Roles has the agent Delay as a member of one role, its default role,
+  whose only permission is `sendRawAction` on CoreWriter with action 9,
+  checked by version byte and action id like every payload (D15). So
+  what the home key queues there can only be an agent approval; anything
+  else fails in Roles when the entry is executed. Read in the sources of
+  both modifiers on 2026-12-15 (Delay's `executeNextTx` calls its
+  target's `execTransactionFromModule`; Roles authorises that call
+  under the calling module's default role); not run. **To prove on a
+  fork in phase 9**, on the deployed versions, with the must-fail list:
+  any other action, any other target, a value, a delegatecall, and
+  trailing data queued on the agent Delay all revert at execution.
+- **To verify on Hyperliquid's testnet:** that approving an agent again
+  extends its expiry; and whether an approval under a name already in
+  use displaces that agent, in which case a home-key entry could
+  displace the app's agent, after the delay and in sight like any other.
+- **Residual, added to the value-at-risk table:** whoever holds the home
+  key can approve an agent of their own and, after an unvetoed delay,
+  trade the Hyperliquid balance away.
+- **Consequence.** The vault key has no routine use.
+
+### D29. Two stops in the app; the pause still clears in three days (owner, 2026-12-15)
+
+- **Was.** The app had one stop, "stop everything", which set the app's
+  kill switch and the registry's pause.
+- **What it cost.** A pause is cleared by two keys through the Delay. So
+  the one stop cost three days without a swap or a sale, and an owner who
+  was merely unsure would not press it.
+- **Decision.** The app has two stops (portfolio-tools ADR-014): "stop my
+  orders", which sets the kill switch and nothing on chain, and "freeze
+  the Safe", which sets the pause as well and says what clearing it
+  costs. Nothing changes on chain.
+- **Kept: the three-day wait on clearing the pause.** Proposed in the
+  same review: two keys clear the pause at once, the allowances staying
+  at zero until a delayed entry raises them. What the wait protects: two
+  keys taken while the owner still holds the third, who can then veto
+  the clearing. What it costs: after any pause, one set by mistake or by
+  a compromised app included, the Safe cannot sell for three days. The
+  owner keeps the wait.
 
 ## Measurements
 
@@ -1050,7 +1166,12 @@ and sells would have tripped it.
 - The rows of the value-at-risk table in [`docs/stories.md`](../stories.md).
 - The two dev-deploy risks recorded in D22.
 - A pause that does not reach Hyperliquid.
-- A paused Safe cannot sell for the delay.
+- A paused Safe cannot sell for the delay (weighed again and kept,
+  2026-12-15: D29).
+- A home-key holder's own Hyperliquid agent, after an unvetoed delay
+  (D28).
+- A reorganisation after a reverted buy of the trading wallet was
+  credited back (D27).
 - A thin token's reference is cheap to push.
 - When a pool sits far from a fresh feed, the feed is dropped and the
   pool's own average rules: on 2026-10-29 a buy of ETH on Ethereum could

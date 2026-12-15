@@ -38,6 +38,9 @@ built, and nothing in it changes those rules.
   token-to-token swaps, and the stuck-transaction rule. One reading is put
   to the owner in section 5: that a way out is signed even when the ledger
   cannot be reached.
+- **Changed on 2026-12-15** (owner; ADR-002 D27): an unlisted token is
+  signed against another unlisted token (section 6), and a buy whose
+  transaction reverted gets its budget back (section 5).
 
 ## Context: the problems
 
@@ -273,7 +276,9 @@ bound.
 
 One Firestore document per (account, chain, nonce), created with the
 precondition "must not exist", which Firestore applies atomically. It holds
-the attempt id, a hash of the intent, the fees, and the signed transaction.
+the attempt id, a hash of the intent, the fees, the signed transaction, and
+the hash of every transaction signed at that nonce for it, fee bumps
+included (2026-12-15: the credit below needs them).
 A bundle's documents are created in one commit, all or none.
 
 - **The same intent again** returns the stored signed transaction. KMS is not
@@ -294,6 +299,38 @@ A bundle's documents are created in one commit, all or none.
   window, kept in one document per account and changed in a Firestore
   transaction (serializable, by Firestore's own guarantee). A fixed window
   would let twice the budget through across its boundary.
+- **A buy that reverted gets its budget back** (owner, 2026-12-15; ADR-002
+  D27). The debit is still made at signing: the signer cannot wait for the
+  result. It is taken off again on one proof only: the signer's own node
+  returns a receipt for a transaction the signer signed for that buy, and
+  the receipt says it reverted.
+  - Why that is proof. A reverted transaction changes nothing but the
+    nonce and the fee paid. A nonce is mined once, so no other signature
+    of the same buy (a fee bump) can land after it. That is why the record
+    keeps the hash of every transaction signed at its nonce, not only the
+    last.
+  - Nothing else credits. Not a transaction the node does not know:
+    absence proves nothing. Not a nonce the chain shows consumed by a
+    transaction the signer cannot name. A buy replaced by a cancel keeps
+    its debit until the window rolls: that is rare, and proving it would
+    make a rule depend on the record of a way out, which no rule reads.
+  - When. Before a buy is checked against the budget, the debits of the
+    window that are neither credited nor known to have landed are looked
+    up. A receipt that says the buy landed closes its debit for good, so
+    it is not looked up again. A credited debit stays on the record, with
+    the hash that proved it, and no longer counts. The budget reported by
+    `GET /v1/accounts/{account}` is what a buy would find: it does the
+    same lookups and writes nothing.
+  - A read that fails credits nothing, and refuses nothing that would
+    have passed without it.
+  - Why. A slippage revert is routine on a thin token. Its retry is a new
+    attempt and is debited again, so a buy that reverted twice used three
+    times its size of the budget.
+  - The residual. The receipt is read at the latest block, like the
+    quote. A reorganisation that turns a reverted buy into a landed one
+    after its credit lets that buy through twice. On the first chains
+    only the sequencer could bring that about. Before this wallet is
+    enabled on Ethereum the credit waits for a finalized block.
 - The claim and the debit are written before KMS is asked. A crash in between
   leaves a claimed record, and the same intent then completes it.
 - **A way out is recorded after it is signed, when the ledger can be
@@ -372,10 +409,9 @@ wallet or with break-glass.
     stablecoins, ether and wrapped ether, named in the configuration): the
     amount spent, in dollars, counts against the budget for the window.
     Ether is valued through its own listed pool.
-  - *An unlisted token sold* for a reserve asset: passes on the app's
-    minimum, which must be above zero.
-  - *An unlisted token swapped for another unlisted token*: refused, since
-    what is spent cannot be valued. It goes through a reserve asset.
+  - *An unlisted token sold* for a reserve asset, or swapped for another
+    unlisted token: passes on the app's minimum, which must be above zero.
+    Nothing is debited: no reserve asset is spent.
 
   **A reserve asset that is also listed** (clarified in the review of
   slice 2, 2026-12-10). Ether has to be listed, since it is valued through
@@ -395,11 +431,24 @@ wallet or with break-glass.
   against a stablecoin. Where each token is listed against the other, the
   minimum must meet both pools' floors.
 
-  Both refusals of a token against a token are kept (owner, 2026-12-10).
-  The cost is two swaps where one would do. For a public release the app
-  is to offer a token-to-token swap and cut it into two legs through a
-  stablecoin or ether itself (portfolio-tools' roadmap); the signer's rule
+  **A token against a token** (owner, 2026-12-10 and 2026-12-15). A listed
+  token against anything but its pool's other asset stays refused. It is
+  what makes the quote mean something: otherwise a listed token would
+  leave unpriced through an unlisted pair. The cost is two swaps where one
+  would do; for a public release the app is to offer that swap and cut it
+  into two legs itself (portfolio-tools' roadmap), and the signer's rule
   does not change for it.
+
+  An unlisted token against another unlisted token was refused too, until
+  2026-12-15, since what is spent cannot be valued. That refusal bounded
+  nothing (ADR-002 D27). An unlisted holding can already be sold for a
+  reserve asset through any pool the app names, at any minimum above
+  zero, so its whole value was within a compromised app's reach either
+  way; swapping it for the attacker's coin loses that holding and no
+  more. Reserve assets still leave only through a buy, which the budget
+  counts. What the refusal cost was two swaps, the second a buy that used
+  the budget: moving from one unlisted token to another spent the budget
+  meant to bound a compromised app.
 - **Anything else** is refused: "not a transaction this wallet signs".
 
 **A check that cannot run refuses that trade and nothing else** (D26). If
@@ -605,7 +654,12 @@ read.
   property stated as a test: with at least one destination, a way out signs
   whatever the lists, the quote, the budget and the ledger hold, and with
   the chain and Firestore both unreachable. Its only dependencies are the
-  caller check, the configuration loaded at start, and KMS.
+  caller check, the configuration loaded at start, and KMS. And the
+  credit's must-fail list (section 5): no credit for a transaction the
+  node does not know, for a receipt that says it landed, for a hash the
+  signer did not sign for that buy, for a consumed nonce with no receipt
+  of ours, or when the read fails; a fee bump's earlier signature that
+  landed keeps the debit.
 - **Fork:** an anvil fork pinned to a block, run from a committed state dump
   with no node key in CI: each template's reading against what the router
   does (section 7).
@@ -632,6 +686,8 @@ read.
   slice whatever the count (section 6). A signed permit in the router's
   calldata is not an option: the signer signs no typed data (section 3).
 - What an HSM key costs a month. Not read.
+- How each first chain's node reports a reverted swap in its receipt (the
+  status field and its value), read on the fork; the credit rests on it.
 
 ## Consequences
 
@@ -644,6 +700,8 @@ read.
 - The residuals are those of D26 and story 27, with two this record makes
   explicit and the owner accepted on 2026-12-10: a listed token's check is
   against the pool's live price (section 6), and a compromised app at the
-  moment the wallet is created takes it (section 8).
+  moment the wallet is created takes it (section 8). And one of
+  2026-12-15: a reorganisation after a reverted buy was credited lets that
+  buy through twice (section 5).
 - ADR-001's signer paragraph, ADR-002 D26 and story 27 are amended in the
   same pull request with what this record adds to the rules.
