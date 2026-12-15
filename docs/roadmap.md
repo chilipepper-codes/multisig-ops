@@ -103,7 +103,9 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    signer's own configuration, deployed by the owner. **No rule may
    strand the wallet's funds**: a transfer of any token to a listed
    destination, an approval set back to zero and the cancelling of a
-   stuck transaction are signed whatever the trading rules say, and a
+   stuck transaction are signed whatever the trading rules say, each
+   within a fee bound of its own, the reset only for a spender the
+   signer knows (ADR-003 sections 5 and 6; owner, 2026-12-10), and a
    break-glass script lets the owner sign with the key from their own
    cloud identity, without the service; it is rehearsed here, on the test
    key and once on the live wallet before it is funded. The wallet's key
@@ -135,8 +137,13 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
      Aerodrome's router on Base, pinned against 301 real transactions and
      proved on anvil from committed states; the listed-token quote on the
      signer's own node; the rolling budget debited in the claim's commit; a
-     gas cap per chain and the ways out's own fee bound. Fees in the budget
-     are stopped, for the owner (`signer/README.md`).
+     gas cap per chain and the ways out's own fee bound. Fees are not in
+     the budget and transactions are not counted (ADR-003 section 5).
+   - **Built: the approval reset for known spenders only** (owner,
+     2026-12-10): a listed router, its Permit2 or a spender kept for
+     revoking. Transactions are not counted (owner, 2026-12-11): each is
+     bounded by its gas cap and fee ceiling, and the fee question is
+     closed in ADR-003 section 5 with its residual.
    - **Next:** creation and operations (the import, break-glass, the Pulumi
      program, the runbook); the templates left for later in
      `signer/README.md`.

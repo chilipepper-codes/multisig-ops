@@ -16,6 +16,11 @@
 //   Aerodrome         token.approve(router, amountIn).
 //
 // A swap that spends the native coin takes no approval.
+//
+// No approval of zero is signed here: the spender built here is a listed
+// router or its Permit2, so an approval of zero is a way out, and a way out is
+// refused inside a bundle (service.ts); to any other spender it is refused
+// before the trade rules (ways-out.ts).
 
 import { encodeFunctionData, parseAbi, type Address, type Hex } from "viem";
 import type { Intent } from "../intent.js";

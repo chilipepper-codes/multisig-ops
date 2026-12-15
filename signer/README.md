@@ -16,8 +16,9 @@ merges.
   tokens and the budget left in the window (`null` when the ledger cannot
   be read).
 - Signs the **ways out** of section 6 (a native or token transfer to a
-  destination, an approval set back to zero, a cancel) for the trading
-  wallet, whatever the ledger and the chain say.
+  destination, an approval set back to zero for a spender it knows, a
+  cancel) for the trading wallet, whatever the ledger and the chain say
+  (choice 27).
 - Signs a **trade** only as section 6 allows it: a swap on a listed router,
   read by that router's strict template (section 7), with its exact
   approvals bundled before it or none; a listed token against its pool's
@@ -77,7 +78,7 @@ merges.
 | `src/google/*.ts` | CRC32C, the metadata server's access token, Google error bodies |
 | `config/test-instance.example.json` | An example configuration with anvil's addresses |
 | `test/` | Hermetic tests; `test/support/` holds the fakes, `test/fixtures/` the documented shapes and the real router transactions |
-| `test/fork/` | The templates proved on anvil loaded with committed states (`states/*.json.gz`) |
+| `test/fork/` | The templates proved on anvil loaded with committed states (`states/*.json.gz`), and the approval reset after each swap |
 | `scripts/capture.ts` | `pnpm capture`: how the router transactions and the fork states were captured |
 
 ## Running it
@@ -260,6 +261,19 @@ Where ADR-003 is silent, the more conservative reading was taken.
 26. **The Universal Router template reads the call, not the address**; the
     policy checks the target is the listed router of that chain, so another
     chain's router is `router-not-listed`.
+27. **The approval reset is a way out for known spenders only** (ADR-003
+    section 6; owner, 2026-12-10). `approve(spender, 0)` is the way out
+    `approval-to-zero` only when `spender` is, for that chain, a listed
+    router, the Permit2 a listed router names, or an address on the chain's
+    `revokeOnlySpenders`. Any other spender is refused from the
+    configuration alone, `approval-reset-unknown-spender`, whatever the
+    target and whether alone or in a bundle; it never reaches the trade
+    rules, which sign no approval of zero (the spender they build is a
+    router or its Permit2, a way out, refused inside a bundle).
+    `revokeOnlySpenders` (possibly empty) holds no zero address, no
+    duplicate, and no listed router or Permit2: a router taken off the list
+    is moved there, not copied, and listing it in both is refused at start
+    as a mistake.
 
 ## The quote
 
@@ -296,18 +310,12 @@ before the commit) and two buys sent at once.
 - Universal Router 2.0 and 2.2 on Base, which carry most of its traffic.
 - The short-average check against the quote.
 - An end-to-end run of the service itself on a fork.
-- Which spenders an approval reset is signed for (owner, pending; the seam
-  is marked in `src/policy/ways-out.ts`).
-- Fees counted in the budget: stopped, see below.
 
-## Stopped: fees in the budget
+## Not built: transactions are not counted
 
-Counting a trade's fee in the budget cannot be built as written. A
-replacement raises the fee but is not debited again (section 5), so a fee
-debited per attempt misses the bumps; debiting gas times the ceiling up
-front consumes the budget with ordinary sales; and a sale "passes on the
-app's minimum", which a fee counted in an exhausted budget would refuse.
-The owner decides; the gas cap per chain (`tradeMaxGas`) is built. ADR-003
-section 5 holds the proposal put to the owner (a fee allowance per window,
-counted in the native coin) and a second open point from the review:
-nothing bounds how many ways out are signed.
+Fees are bounded per transaction, and transactions are not counted, trades
+or ways out (ADR-003 section 5, "Fees are bounded per transaction, and
+transactions are not counted"; owner, 2026-12-11). Each transaction is held
+to its chain's fee bounds (choice 7); nothing bounds how many are signed.
+Fees counted in the budget, a fee allowance per window and a count per hour
+were considered and dropped; section 5 gives the reasons.

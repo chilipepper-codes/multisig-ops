@@ -34,6 +34,7 @@ import {
   WALLET,
   WAY_OUT_FEE_CEILING,
   WAY_OUT_GAS_CAP,
+  REVOKE_ONLY_SPENDER,
   WETH,
   WETH_USDC_PAIR,
 } from "./intents.js";
@@ -103,6 +104,7 @@ export function testConfigJson(): Record<string, unknown> {
             name: "anvil",
             destinations: [DESTINATION],
             ...FEE_BOUNDS,
+            revokeOnlySpenders: [REVOKE_ONLY_SPENDER],
             ...tradeConfigJson(),
             nodeEndpointSecret: "signer-node-anvil",
           },
@@ -111,6 +113,8 @@ export function testConfigJson(): Record<string, unknown> {
             name: "base",
             destinations: [],
             ...FEE_BOUNDS,
+            // No router here: ROUTER is kept for revoking only, so its approvals can still be reset.
+            revokeOnlySpenders: [ROUTER],
             ...NO_TRADING,
             nodeEndpointSecret: "signer-node-base",
           },

@@ -415,9 +415,11 @@ row.
     These checks are the guard's, mirrored off chain for this wallet
     alone; they are not used for the Safe. No rule can strand what the
     wallet holds: a transfer of any token to a listed destination is
-    always signed, whatever the lists, the quote and the budget say, and
-    if the signer itself fails I can sign with the key directly from my
-    own cloud identity.
+    always signed, whatever the lists, the quote and the budget say,
+    within a fee bound of its own (an approval is set back to zero only
+    for a spender the signer knows: ADR-003 sections 5 and 6,
+    2026-12-10), and if the signer itself fails I can sign with the key
+    directly from my own cloud identity, or use the seed.
     Residual: nothing on chain bounds this wallet, so a compromised app
     can spend the budget on a worthless coin each window and sell unlisted
     holdings for too little, and a compromised signer project, or
