@@ -117,8 +117,7 @@ against its own list as well.
   or a refusal out. A refusal carries the rule's name and a sentence for the
   owner. A bundle is signed whole or not at all.
 - `GET /v1/accounts/{account}`: the wallet's address, its destinations, its
-  routers and listed tokens, what is left of its budget, and the ways out
-  signed in the last hour with their limit (section 5). The app shows
+  routers and listed tokens, and what is left of its budget. The app shows
   the deposit address only once a destination exists (D26).
 - `POST /v1/accounts/{account}/import-job` and `POST
   /v1/accounts/{account}/import`: the wallet's creation (section 8). Both
@@ -178,32 +177,51 @@ the same nonce.
   transaction can pay: the gas limit is the engine's to set as well. So a
   trade also has a cap on its gas limit, per chain (built in slice 2). The
   cap and the ceiling bound one transaction; they do not bound how many.
-- **Open: how many transactions' fees** (found in the build of slice 2,
-  2026-12-10; put to the owner). The first answer written here was that a
-  trade's fees count in the rolling budget of section 6. It cannot be built
-  that way: the budget is in dollars, so every trade would need ether's
-  price, a plain sale included, which today reads nothing; and a budget
-  used up by buys would then refuse the sales of what was bought, until
-  the window moves. Proposed instead: fees have their own allowance per
-  window, per chain, counted in the native coin and set in the
-  configuration. Each trade's transaction counts for its gas limit times
-  its maximum fee when it is first signed, a replacement for the increase,
-  in the same commit as the claim. No price is read, and a buy cannot
-  block a sale.
+- **Fees are bounded per transaction, and transactions are not counted**
+  (owner, 2026-12-11). The cap and the ceiling bound one transaction, a
+  trade or a way out. Nothing bounds how many: on this wallet the budget
+  counts the dollars spent on unlisted tokens, a sale and a trade of a
+  listed token debit nothing, and a thousand small trades each pass. (The
+  limits that count transactions are the guard's, on the Safe.) Three
+  bounds on the number were considered and dropped:
+  - fees counted in the rolling budget of section 6: not buildable, since
+    the budget is in dollars and every trade would then need ether's
+    price, and a budget used up by buys would refuse the sales of what
+    was bought;
+  - a fee allowance per window in the native coin, debited in the claim's
+    commit: the owner first agreed to it, then asked whether a bound per
+    transaction was not enough;
+  - a count of transactions per hour in the service's memory, for trades
+    and for ways out. The count of ways out was built (100 an hour) and
+    taken out again before any merge.
 
-  The owner's reply (2026-12-10): yes to counting fees in the native coin,
-  then a question, whether a bound per transaction is not enough, since
-  other controls keep the wallet from transacting without end. The bound
-  per transaction exists (the cap and the ceiling above). The other
-  controls do not: on this wallet the budget counts the dollars spent on
-  unlisted tokens, a sale and a trade of a listed token debit nothing, and
-  a thousand small trades each pass. The limits that count transactions are
-  the guard's, on the Safe, not here. So the number still needs a bound,
-  and there are two: the allowance above, or a count of trade transactions
-  per hour kept in memory, the mechanism now used for the ways out (below).
-  The count is simpler and cannot fail; its bound is looser (the count
-  times one transaction's cap times its ceiling). Recommended: the count.
-  Still the owner's to choose; neither is built.
+  Why none is kept. The bound per transaction has to leave room for a fee
+  spike, so it sits far above a normal fee; a count high enough for a busy
+  wallet, times that bound, is a sum too large to mean anything, while a
+  wallet that sends hundreds of transactions an hour can still reach the
+  count and be refused for a reason that has nothing to do with its funds.
+  A count on ways out alone protects nothing, because the same fees can be
+  burned through small trades. A count kept in memory also holds the
+  service to one instance, and the app would have to show it. And it would
+  not touch the worse attacks this design already accepts: whoever
+  controls the app can sell unlisted holdings for too little and push a
+  listed pool before asking for a signature (section 6). Those take money;
+  burning fees destroys it, and pays nobody on Base or Robinhood Chain,
+  where fees go to the chain's own sequencer.
+
+  **The residual, accepted.** A compromised app can burn the wallet's
+  native coin in fees, and the reserve it first swaps into the native
+  coin on a listed pair, as fast as the chain takes transactions, each
+  within its bound. Nobody gains by it on the first chains.
+
+  For later, recorded so that it is not rediscovered. On Ethereum a block
+  builder is paid the tip, so before this wallet is enabled there a
+  transaction's tip gets its own cap, which needs no counter. For a
+  public release the owner's idea is a security level chosen when the
+  wallet is created; its unit should be money, a fee budget per day in
+  the native coin, which a busy wallet on a cheap chain never reaches,
+  and it must not be changeable by the app alone, or a compromised app
+  raises it.
 - **A way out has its own fee bound** (owner, 2026-12-10). Without any
   bound, a compromised app could spend the wallet's native coin on fees in
   one transaction, with a cancel that carries a huge fee. Tokens and
@@ -213,44 +231,6 @@ the same nonce.
   configuration. It is a fixed number read at start, not a figure computed
   from prices, which is the kind of check the owner accepts on a way out
   (below). Past it, the owner signs with break-glass or uses the seed.
-- **Ways out are counted** (found in the review of slice 2; owner,
-  2026-12-10). The bound above is per transaction. Nothing bounded their
-  number, and a way out reads no ledger, so none can be counted there. A
-  compromised app can ask for approval resets or token transfers on a
-  contract of its own that uses up the whole gas limit (the signer cannot
-  tell a token from any other contract), each paying the way out's gas cap
-  times its fee ceiling, one after another, until the native coin is gone.
-  The fees go to whoever builds the block: on Base and Robinhood Chain the
-  chain's own sequencer, so nobody gains and the loss is the wallet's
-  native coin; on Ethereum a block builder can be the attacker. Tokens and
-  stablecoins are not touched.
-
-  So the signer counts them, in memory: at most `wayOutMaxPerHour` ways
-  out per wallet and chain in any rolling hour, a number in the
-  configuration. Every kind counts (a transfer to a destination, an
-  approval reset, a cancel). The count reads no ledger, no chain and no
-  price, so it cannot fail. Past it a way out is refused with the rule
-  `way-out-count-reached` and the time at which the next one is free;
-  until then the owner signs with break-glass or uses the seed. A request
-  that got no signature (KMS did not answer) does not count. A restart of
-  the service empties the count, and two instances would each keep their
-  own, so the service runs as one instance (the Pulumi program pins it,
-  slice 3).
-
-  What the count is and is not. It limits a rate: the worst hour costs the
-  count times the way out's gas cap times its fee ceiling, which gives the
-  alert (section 11) and the freeze the time to act. It is not a cap on
-  the loss: a wallet holding less native coin than that worst hour is
-  emptied of it within the hour all the same. The number is set large
-  enough that it never stops a real evacuation (a transfer and a reset for
-  every token held, the native coin, the cancels): the owner asked for a
-  large number, and 100 is the first value.
-
-  The count is shown (owner, 2026-12-10). `GET /v1/accounts/{account}`
-  returns, per chain, how many ways out were signed in the last hour and
-  the limit (`wayOutCount: { signedInLastHour, maxPerHour }`), and the app
-  shows both on the wallet (portfolio-tools'
-  roadmap, phase 2).
 
 **The chain counts the nonces, not the ledger.** The engine picks each
 nonce from the chain. The ledger is not a counter: it only records which
@@ -330,9 +310,8 @@ then applies the first rule that matches.
 
 **Always signed: the way out.** These read no price, no token list, no
 budget, no chain state and no ledger (section 5). They
-depend on four things only: the caller check, the configuration loaded at
-start, the count of ways out the service keeps in its own memory
-(section 5), and KMS.
+depend on three things only: the caller check, the configuration loaded at
+start, and KMS.
 
 | Intent | Recognised by |
 |---|---|
@@ -532,7 +511,7 @@ refuses to start on an unknown field or a wallet address that does not match
 the key. Per chain: the routers with their template, the destinations, the
 listed tokens (token, pool, pool kind, tolerance), the reserve assets, the
 budget and its window, the fee ceiling and gas cap for trades and for ways
-out, the number of ways out per hour, the spenders kept for revoking only,
+out, the spenders kept for revoking only,
 and the name of the secret holding the node endpoint.
 Changing it is a deploy by the owner.
 
@@ -567,8 +546,7 @@ Changing it is a deploy by the owner.
 - Alerts to the owner's phone: a signature made by any identity but the
   signer's service account; a write to the ledger by any identity but that
   one; a new key version or import job; any change of permissions in the
-  project; any new revision of the service; a way out refused for the
-  count (section 5), read from the service's log.
+  project; any new revision of the service.
 - The freeze stays a runbook entry (ADR-001): revoke the service account's
   permission on the key, or disable the key version.
 - Break-glass: a script that signs a transaction with the key from the

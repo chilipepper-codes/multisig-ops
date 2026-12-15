@@ -798,12 +798,14 @@ which a genuine trade is refused are in portfolio-tools'
     and the owner may cancel. A way out stands outside these rules and
     the ledger, and a cancel is signed at any nonce.
   - The budget is debited once per attempt, on a rolling window.
-  - A way out has two bounds of its own, both fixed numbers in the
-    signer's configuration that read no price, no chain and no ledger: a
-    fee ceiling with a gas cap, and a count per hour per wallet and
-    chain, kept in the service's memory (owner, 2026-12-10). Past either
-    the owner signs with break-glass or uses the seed. "Always signed"
-    above reads with these two bounds.
+  - A way out has a bound of its own, a fixed number in the signer's
+    configuration that reads no price, no chain and no ledger: a fee
+    ceiling with a gas cap (owner, 2026-12-10). Past it the owner signs
+    with break-glass or uses the seed. "Always signed" above reads with
+    this bound. Transactions are not counted, trades or ways out (owner,
+    2026-12-11): a compromised app can burn the wallet's native coin in
+    fees, each transaction within its bound, and nobody gains by it on
+    the first chains. Accepted; the reasons are in ADR-003 section 5.
   - An approval is set back to zero only for a spender the signer knows:
     a listed router, its Permit2, or one kept for revoking. The same
     bytes sent to an NFT contract would approve token number 0, and the
