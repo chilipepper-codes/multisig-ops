@@ -13,8 +13,9 @@ merges.
   nonces, signed whole or not at all.
 - `GET /v1/accounts/{account}`: the wallet's address and, per chain, its
   destinations, fee bounds (for trades and for ways out), routers, listed
-  tokens and the budget left in the window (`null` when the ledger cannot
-  be read).
+  tokens and the budget left in the window as a buy would find it, a
+  reverted buy credited (`null` when the ledger cannot be read). It writes
+  nothing.
 - Signs the **ways out** of section 6 (a native or token transfer to a
   destination, an approval set back to zero for a spender it knows, a
   cancel) for the trading wallet, whatever the ledger and the chain say
@@ -31,6 +32,10 @@ merges.
   asset (choice 19).
   Anything else is refused, naming its rule. A quote that cannot be read
   refuses that trade only (`quote-unavailable`).
+- Gives a **buy that reverted** its budget back, on one proof only: a
+  receipt from the signer's own node, for a transaction it signed for that
+  buy, that says it reverted (ADR-003 section 5, 2026-12-15; "The budget"
+  below).
 - Templates: Universal Router 2.1.2 exact-in through v2, v3 and v4 pools
   (hooked v4 pools included), ERC-20s in through Permit2; Aerodrome's router
   (`swapExactTokensForTokens`) on Base.
@@ -61,8 +66,9 @@ merges.
 | `src/templates/swap-reading.ts` | What a template reads out of a swap |
 | `src/quote/quote.ts` | A listed token's quote through its pool, on the signer's own node |
 | `src/quote/dollars.ts` | A reserve amount in micro-dollars (stablecoin at par, ether through its pool) |
-| `src/rules/budget.ts` | The rolling budget: what is spent in the window, the debit written with the claim |
-| `src/ledger/budget-record.ts` | The budget's ledger document |
+| `src/rules/budget.ts` | The rolling budget: what is spent in the window, the lookups that credit a reverted buy, the debit written with the claim |
+| `src/ledger/budget-record.ts` | The budget's ledger document: each debit with its outcome |
+| `src/chain/receipt-reader.ts` | A transaction's receipt status over JSON-RPC, read strictly |
 | `src/chain/json-rpc.ts` | The node endpoint: JSON-RPC with the chain id checked on every read |
 | `src/chain/chain-caller.ts` | `eth_call` at `latest`, behind an interface |
 | `src/policy/policies.ts` | Which policy an account kind is held to |
@@ -80,7 +86,7 @@ merges.
 | `src/google/*.ts` | CRC32C, the metadata server's access token, Google error bodies |
 | `config/test-instance.example.json` | An example configuration with anvil's addresses |
 | `test/` | Hermetic tests; `test/support/` holds the fakes, `test/fixtures/` the documented shapes and the real router transactions |
-| `test/fork/` | The templates proved on anvil loaded with committed states (`states/*.json.gz`), and the approval reset after each swap |
+| `test/fork/` | The templates proved on anvil loaded with committed states (`states/*.json.gz`), the approval reset after each swap, and a reverted buy's receipt and credit on each first chain |
 | `scripts/capture.ts` | `pnpm capture`: how the router transactions and the fork states were captured |
 
 ## Running it
@@ -255,9 +261,13 @@ Where ADR-003 is silent, the more conservative reading was taken.
     micro-dollar, its decimals checked on chain.
 22. **The debit stays** once the claim's commit holds it, even if the key
     then fails; the same intent completes the claim without a second debit,
-    and a replacement is not debited.
-23. **The account view's budget left** is `null` when the ledger cannot be
-    read; the view never invents a figure.
+    and a replacement is not debited. Only a reverted buy is credited
+    ("The budget"); a buy that was never signed has no transaction to look
+    up, and keeps its debit.
+23. **The account view's budget left** is the budget a buy would find: the
+    same lookups, a reverted buy credited, nothing written. It is `null`
+    when the ledger cannot be read; the view never invents a figure. A
+    receipt that cannot be read leaves that debit counted.
 24. **Calldata is canonical or refused.** It is decoded, encoded again, and
     compared byte for byte: trailing bytes (the Uniswap interface's 22-byte
     suffix among them) and v4 swaps encoded without `minHopPriceX36` (the
@@ -300,13 +310,71 @@ only.
 ## The budget
 
 A rolling window per account and chain (`budgets/{address}-{chain}`), a list
-of debits `{attemptId, at, microDollars}`. A buy's debit is computed before
-the claim and written in the same Firestore commit as the nonce claim, with
-the budget document's version (or "must not exist") as its precondition. Two
-concurrent buys read the same version; one commit wins, the other fails its
-precondition and is refused as a ledger conflict, to be asked again against
-the new total. Tests show both the deterministic case (a write slipped in
-before the commit) and two buys sent at once.
+of debits `{attemptId, at, microDollars, outcome, hash}`. A buy's debit is
+computed before the claim and written in the same Firestore commit as the
+nonce claim, with the budget document's version (or "must not exist") as its
+precondition. Two concurrent buys read the same version; one commit wins,
+the other fails its precondition and is refused as a ledger conflict, to be
+asked again against the new total. Tests show both the deterministic case (a
+write slipped in before the commit) and two buys sent at once.
+
+What is debited: a buy, that is a reserve asset spent, at its dollar value,
+unless the trade is a listed token against its listed pool's other asset,
+which is held to the quote instead. What is not: that trade, a sale of an
+unlisted token for a reserve asset, and a swap of an unlisted token for
+another unlisted token.
+
+**A buy that reverted gets its budget back** (ADR-003 section 5, 2026-12-15;
+ADR-002 D27). Each debit has an outcome: `open`, `landed` or `credited`, the
+last two with the hash that proved them. A debit written before 2026-12-15
+has none and is read as open.
+
+- **The proof.** The nonce record keeps the hash of every transaction
+  signed at its nonce for its attempt, fee bumps included, oldest first
+  (`signedHashes`). A record written before that holds only the latest
+  signed transaction, and is read as if that one's hash were the only one:
+  an earlier signature of such a record is not looked up, so it can only
+  keep a debit, never credit one. The receipt is read from the signer's own
+  node (`eth_getTransactionReceipt`, chain id checked), strictly: for that
+  hash, in a block, with `status` `0x1` (success) or `0x0` (reverted).
+  Anything else is a failed read. Read on anvil loaded with Robinhood
+  Chain's and Base's states: a reverted swap's receipt has `status: "0x0"`,
+  a signature replaced by its fee bump has no receipt, and a success has
+  `status: "0x1"` (`test/fork/receipts.test.ts`). The live nodes' answer is
+  not read; one that differs is a failed read, and credits nothing.
+- **When.** Before a buy is checked against the budget, the open debits of
+  the window are looked up: through the attempt index to the buy's nonce
+  record, which must be that attempt's, then each hash's receipt. A
+  receipt that says success closes the debit as `landed`, for good: it is
+  never looked up again, and it counts. Otherwise a receipt that says
+  reverted closes it as `credited`, with that hash: it stays on the record
+  and no longer counts. Should the node report one success and one revert
+  at one nonce, the success wins. What the lookups found is written in the
+  buy's own commit, on the version read, so two buys that found one credit
+  cannot both spend it: one commits, the other is refused (ledger conflict)
+  and, sent again, finds the credit already applied. A buy that is refused
+  writes nothing; the next one looks up again.
+- **Nothing else credits.** Not a hash with no receipt (absence proves
+  nothing), not a nonce the chain shows consumed by a transaction the
+  signer cannot name (a cancel, break-glass, the seed), not a receipt for a
+  hash the signer did not sign for that buy (its approvals, another buy, a
+  stranger), not a record that cannot be read. A buy replaced by a cancel
+  keeps its debit until the window rolls.
+- **A read that fails** (the node, the ledger's records of the buy) credits
+  nothing and refuses nothing: the buy is checked against the budget as if
+  the lookup had not been made.
+- **The bound.** At most 16 open debits (`MAX_DEBITS_LOOKED_UP`) and 32
+  receipts (`MAX_RECEIPT_READS`) per request, the newest debit and its
+  newest hash first, in parallel. A debit is open only until its buy is
+  mined, so a handful are open at once; the bound stops a window full of
+  tiny buys, or one buy bumped many times, from turning each request into
+  hundreds of reads. A debit past the bound is not looked up, and keeps
+  counting.
+- **The residual.** The receipt is read at the latest block, like the
+  quote. A reorganisation that turns a reverted buy into a landed one after
+  its credit lets that buy through twice. On the first chains only the
+  sequencer could bring that about. Before this wallet is enabled on
+  Ethereum the credit waits for a finalized block (not built).
 
 ## Left for later
 
