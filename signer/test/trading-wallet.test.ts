@@ -21,6 +21,7 @@ import {
   HOOKED,
   MEME,
   NATIVE,
+  OTHER_MEME,
   NOW,
   NOW_SECONDS,
   PERMIT2,
@@ -427,10 +428,45 @@ describe("an unlisted token sold for a reserve asset", () => {
   });
 });
 
+/**
+ * ADR-003 section 6, "A token against a token" (2026-12-15; ADR-002 D27): an
+ * unlisted token swapped for another unlisted token passes on the app's
+ * minimum above zero, with nothing debited. Until then it was refused as
+ * `unlisted-against-unlisted`, a rule that no longer exists.
+ */
 describe("an unlisted token for an unlisted token", () => {
-  it("is refused", async () => {
+  it("passes on the app's minimum above zero, debits nothing and reads no chain", async () => {
     const h = await harness();
-    expect(await sign(h, [swap(v2([MEME, TOKEN], 5n, 1n))])).toMatchObject({ rule: "unlisted-against-unlisted" });
+    expect(await sign(h, [swap(v2([MEME, OTHER_MEME], 5n, 1n))])).toMatchObject({ result: "signed" });
+    // Through a reserve asset on the way, read by its ends: still nothing spent from the reserve.
+    expect(await sign(h, [swap(v2([OTHER_MEME, USDC, MEME], 5n, 1n), { attemptId: "b", nonce: 8 })])).toMatchObject({
+      result: "signed",
+    });
+    expect(h.caller.calls).toBe(0);
+    expect(debits(h)).toEqual([]);
+  });
+
+  it("is refused with a minimum of zero", async () => {
+    const h = await harness();
+    expect(await sign(h, [swap(v2([MEME, OTHER_MEME], 5n, 0n))])).toMatchObject({ rule: "sale-minimum-zero" });
+    expect(h.key.signCalls).toBe(0);
+  });
+
+  it("does not let a listed token through: on either side, the existing rules still decide", async () => {
+    const h = await harness();
+    // A listed token that is not a reserve asset, against an unlisted token: refused, either way.
+    for (const [path, attemptId] of [
+      [[AERO_TOKEN, MEME], "a"],
+      [[MEME, AERO_TOKEN], "b"],
+      [[HOOKED, OTHER_MEME], "c"],
+      [[OTHER_MEME, HOOKED], "d"],
+    ] as const) {
+      expect(await sign(h, [swap(v2(path, 1_000n, 1n), { attemptId })])).toMatchObject({ rule: "listed-token-against-other-asset" });
+    }
+    expect(h.key.signCalls).toBe(0);
+    // Listed-and-reserve ether spent for an unlisted token is still a buy, debited.
+    expect(await sign(h, [swap(v2([WETH, MEME], ETHER / 10n, 1n), { attemptId: "e" })])).toMatchObject({ result: "signed" });
+    expect(debits(h).map((d) => d.attemptId)).toEqual(["e"]);
   });
 });
 

@@ -24,9 +24,11 @@ merges.
   approvals bundled before it or none; a listed token against its pool's
   other asset at no less than the quote minus the token's tolerance; a buy
   with a reserve asset within the rolling budget; a sale of an unlisted
-  token for a reserve asset with a minimum above zero. A reserve asset that
-  is also listed (ether) follows the reserve rules against anything but its
-  pool's other asset (choice 19).
+  token for a reserve asset, or a swap of an unlisted token for another
+  unlisted token, with a minimum above zero and nothing debited (the second
+  since 2026-12-15, ADR-002 D27). A reserve asset that is also listed
+  (ether) follows the reserve rules against anything but its pool's other
+  asset (choice 19).
   Anything else is refused, naming its rule. A quote that cannot be read
   refuses that trade only (`quote-unavailable`).
 - Templates: Universal Router 2.1.2 exact-in through v2, v3 and v4 pools
@@ -49,7 +51,7 @@ merges.
 | `src/auth/google-id-token.ts` | Google identity token verified with Node's crypto; the callers' list |
 | `src/policy/policy.ts` | The seam a policy plugs into: way out, allowed trade, or refusal |
 | `src/policy/ways-out.ts` | Section 6's first table |
-| `src/policy/trading-wallet.ts` | Section 6's trading rules: deadline, approvals, the five cases |
+| `src/policy/trading-wallet.ts` | Section 6's trading rules: deadline, approvals, the cases in order |
 | `src/policy/approvals.ts` | The exact approvals a swap is allowed to bring, and their match |
 | `src/trade-config.ts` | Routers, reserve assets, listed tokens and their pools, the budget: read strictly |
 | `src/templates/templates.ts` | Which template reads a call to a listed router |
@@ -231,8 +233,14 @@ Where ADR-003 is silent, the more conservative reading was taken.
     3. otherwise the reserve rules: a reserve asset in is a buy, debited at
        its dollar value, whatever comes out (ether for an unlisted token, a
        stablecoin for ether that is not its pool's side, ether for a
-       stablecoin that is not its pool's side); else a reserve asset out is
-       a sale with a minimum above zero; else `unlisted-against-unlisted`.
+       stablecoin that is not its pool's side); else an unlisted token is
+       sold, for a reserve asset or for another unlisted token, and passes
+       on a minimum above zero (`sale-minimum-zero` otherwise), with
+       nothing debited. The refusal `unlisted-against-unlisted` was removed
+       on 2026-12-15 (ADR-002 D27): it bounded nothing, since the same
+       holding can be sold for a reserve asset at any minimum above zero.
+       A listed token is never let through by this case: step 2 has
+       already refused it.
 
     The native coin and WETH are distinct tokens; either may be the listed
     one, and the other is then a plain reserve asset.

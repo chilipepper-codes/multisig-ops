@@ -24,9 +24,11 @@
 //           dollar value is charged to the budget, which the ledger checks
 //           and debits in the same commit as the claims (rules/budget.ts).
 //           A reserve asset in is never "a sale for a reserve asset";
-//         - the token out is a reserve asset: a sale, whose minimum out is
-//           above zero;
-//         - neither: an unlisted token for an unlisted token, refused.
+//         - otherwise nothing spent is a reserve asset, and nothing is
+//           debited: the token out is a reserve asset (a sale) or an
+//           unlisted token (an unlisted token for another, since
+//           2026-12-15, ADR-002 D27); either passes on the app's minimum,
+//           which must be above zero.
 // A check that cannot run (the chain, the quote) refuses this trade only.
 
 import type { Address } from "viem";
@@ -118,10 +120,9 @@ export class TradingWalletPolicy implements AccountPolicy {
       const microDollars = await microDollarsOf(this.chain, chainId, trade, reserveIn, swap.amountIn);
       return { result: "allowed", budgetDebit: { microDollars, budget: trade.budget } };
     }
-    if (reserveOut !== undefined) {
-      return swap.minimumOut > 0n ? { result: "allowed" } : refuse("sale-minimum-zero");
-    }
-    return refuse("unlisted-against-unlisted");
+    // An unlisted token sold, for a reserve asset or for another unlisted
+    // token: no reserve asset is spent, so nothing is debited.
+    return swap.minimumOut > 0n ? { result: "allowed" } : refuse("sale-minimum-zero");
   }
 }
 

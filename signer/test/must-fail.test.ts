@@ -15,7 +15,6 @@ import {
   harness,
   MEME,
   NOW_SECONDS,
-  OTHER_MEME,
   ROUTER,
   TOKEN,
   trade,
@@ -79,7 +78,6 @@ const serviceCases: Partial<Record<Rule, ServiceCase>> = {
   "deadline-out-of-range": { policy: "real", intents: [v2Swap({}, {}, NOW_SECONDS)] },
   "listed-token-below-quote": { policy: "real", intents: [v2Swap({ amountOutMin: 2_000n * 10n ** 6n })] },
   "listed-token-against-other-asset": { policy: "real", intents: [v2Swap({ path: [AERO_TOKEN, MEME] })] },
-  "unlisted-against-unlisted": { policy: "real", intents: [v2Swap({ path: [MEME, OTHER_MEME] })] },
   "sale-minimum-zero": { policy: "real", intents: [v2Swap({ path: [MEME, USDC], amountOutMin: 0n })] },
   "budget-exceeded": { policy: "real", intents: [v2Swap({ path: [USDC, MEME], amountIn: 1_001n * 10n ** 6n })] },
   "quote-unavailable": {
