@@ -16,8 +16,9 @@
 //                 fees higher; the record is rewritten before the key is asked;
 //               - finds free nonces: the claims are created, all in one commit,
 //                 with the "must not exist" precondition, together with the
-//                 buy's budget debit when there is one (budget.ts), after
-//                 checking that
+//                 buy's budget debit when there is one (budget.ts, which
+//                 first looks up the window's open debits for a reverted
+//                 buy's credit), after checking that
 //                 - no attempt of the request is held at any other nonce,
 //                   consumed or not: the signer cannot tell whether the
 //                   attempt's own transaction consumed it, so a resumed trade
@@ -32,6 +33,7 @@
 
 import type { Address, Hex } from "viem";
 import type { ChainNonceReader } from "../chain/nonce-reader.js";
+import type { ChainReceiptReader } from "../chain/receipt-reader.js";
 import { transactionContentHash, intentHash, type Intent } from "../intent.js";
 import {
   ATTEMPT_INDEX,
@@ -73,6 +75,8 @@ export class NeverSendTwice {
   constructor(
     private readonly store: LedgerStore,
     private readonly chainNonces: ChainNonceReader,
+    /** For a reverted buy's credit, looked up before a buy is debited (budget.ts). */
+    private readonly receipts: ChainReceiptReader,
     private readonly now: () => Date,
   ) {}
 
@@ -228,7 +232,7 @@ export class NeverSendTwice {
     let budgetWrite: DocumentWrite | undefined;
     if (debit !== undefined) {
       const swap = intents.at(-1) as Intent;
-      const write = await debitWrite(this.store, address, chainId, swap.attemptId, debit, now);
+      const write = await debitWrite(this.store, this.receipts, address, chainId, swap.attemptId, debit, now);
       if ("result" in write) return write;
       budgetWrite = write;
     }

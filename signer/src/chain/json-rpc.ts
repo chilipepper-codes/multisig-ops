@@ -1,6 +1,7 @@
 // The signer's own node endpoint per chain (ADR-003 section 6: "through its
-// own node endpoint"), over JSON-RPC. Two readers use it: the nonce read
-// (nonce-reader.ts) and the calls the quote makes (chain-caller.ts).
+// own node endpoint"), over JSON-RPC. Three readers use it: the nonce read
+// (nonce-reader.ts), the calls the quote makes (chain-caller.ts), and the
+// receipts a reverted buy's credit reads (receipt-reader.ts).
 //
 // Each read first asks the endpoint for its chain id, so that a misconfigured
 // endpoint cannot answer for another chain. The endpoint's URL holds a key
@@ -31,6 +32,12 @@ export class JsonRpcEndpoints {
     const result = await this.request(endpoint, method, params);
     if (typeof result !== "string" || !DATA.test(result)) throw new Error(`${method}: no data in the response`);
     return result as Hex;
+  }
+
+  /** The result as the node gives it, for the caller to read strictly (eth_getTransactionReceipt). */
+  async result(chainId: number, method: string, params: unknown[]): Promise<unknown> {
+    const endpoint = await this.checkedEndpoint(chainId);
+    return this.request(endpoint, method, params);
   }
 
   private async checkedEndpoint(chainId: number): Promise<string> {

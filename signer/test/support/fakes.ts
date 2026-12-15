@@ -4,6 +4,7 @@ import type { CallerAllowed, CallerCheck } from "../../src/auth/caller-check.js"
 import { decodeFunctionData, encodeAbiParameters, getAddress, parseAbi, type Address, type Hex } from "viem";
 import type { ChainCaller } from "../../src/chain/chain-caller.js";
 import type { ChainNonceReader } from "../../src/chain/nonce-reader.js";
+import type { ChainReceiptReader, ReceiptStatus } from "../../src/chain/receipt-reader.js";
 import { refuse, type Refusal } from "../../src/refusal.js";
 import { AERO_POOL, AERO_TOKEN, DAI, USDC, V4_QUOTER, WETH, WETH_USDC_PAIR } from "./intents.js";
 
@@ -15,6 +16,29 @@ export class FakeChain implements ChainNonceReader {
   transactionCount(): Promise<bigint> {
     this.reads += 1;
     return this.count === "fails" ? Promise.reject(new Error("fake chain: unreachable")) : Promise.resolve(this.count);
+  }
+}
+
+/**
+ * The node's receipts, by transaction hash: what a test sets is answered, any
+ * other hash has no receipt (null). A hash may be set to fail, or every read
+ * made to fail. Reads are counted, by hash.
+ */
+export class FakeReceipts implements ChainReceiptReader {
+  readonly statuses = new Map<string, ReceiptStatus | "fails">();
+  readonly reads: Hex[] = [];
+  fails = false;
+
+  set(hash: Hex | undefined, status: ReceiptStatus | "fails"): void {
+    if (hash === undefined) throw new Error("no hash to set");
+    this.statuses.set(hash.toLowerCase(), status);
+  }
+
+  receiptStatus(_chainId: number, hash: Hex): Promise<ReceiptStatus | null> {
+    this.reads.push(hash);
+    const status = this.statuses.get(hash.toLowerCase());
+    if (this.fails || status === "fails") return Promise.reject(new Error("fake node: the receipt could not be read"));
+    return Promise.resolve(status ?? null);
   }
 }
 

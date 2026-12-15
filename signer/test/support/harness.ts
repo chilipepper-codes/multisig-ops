@@ -9,7 +9,7 @@ import type { AccountPolicy } from "../../src/policy/policy.js";
 import type { SignerService } from "../../src/service.js";
 import { start } from "../../src/start.js";
 import { ANVIL_KEY_0, ANVIL_KEY_2 } from "./anvil.js";
-import { FakeChain, FakeChainCaller, fakeCallers, ENGINE } from "./fakes.js";
+import { FakeChain, FakeChainCaller, FakeReceipts, fakeCallers, ENGINE } from "./fakes.js";
 import { FakeKey } from "./fake-key.js";
 import {
   AERO_FACTORY,
@@ -143,6 +143,8 @@ export interface Harness {
   readonly chain: FakeChain;
   /** The quote's reads; a fresh one answers the configured pools (fakes.ts). */
   readonly caller: FakeChainCaller;
+  /** The receipts a reverted buy's credit reads; none is known until a test sets it. */
+  readonly receipts: FakeReceipts;
   readonly logger: RecordingLogger;
   readonly server: Server;
 }
@@ -152,6 +154,7 @@ export async function harness(policy?: AccountPolicy): Promise<Harness> {
   const store = new MemoryStore();
   const chain = new FakeChain();
   const caller = new FakeChainCaller();
+  const receipts = new FakeReceipts();
   const logger = new RecordingLogger();
   const { service, server } = await start({
     config: TEST_CONFIG,
@@ -159,11 +162,12 @@ export async function harness(policy?: AccountPolicy): Promise<Harness> {
     ledgerStore: store,
     chainNonces: chain,
     chainCaller: caller,
+    chainReceipts: receipts,
     callers: fakeCallers,
     logger,
     ...(policy === undefined ? {} : { policyFor: () => policy }),
     now: () => NOW,
   });
-  return { service, key, store, chain, caller, logger, server };
+  return { service, key, store, chain, caller, receipts, logger, server };
 }
 

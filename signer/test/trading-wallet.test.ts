@@ -361,7 +361,7 @@ describe("an unlisted token bought with a reserve asset", () => {
     const h = await harness();
     const buy = swap(v2([USDC, MEME], 400n * USD, 1n));
     expect(await sign(h, [buy])).toMatchObject({ result: "signed" });
-    expect(debits(h)).toEqual([{ attemptId: "attempt-1", at: NOW.toISOString(), microDollars: 400n * USD }]);
+    expect(debits(h)).toEqual([{ attemptId: "attempt-1", at: NOW.toISOString(), microDollars: 400n * USD, outcome: { state: "open" } }]);
     // The same request again, and a replacement with higher fees: not debited again.
     expect(await sign(h, [buy])).toMatchObject({ result: "signed" });
     expect(await sign(h, [{ ...buy, maxFeePerGas: 3_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n }])).toMatchObject({ result: "signed" });
