@@ -337,12 +337,17 @@ A bundle's documents are created in one commit, all or none.
   - its nonce holds an approval's record for the same attempt: it is that
     approval again or its replacement, and the policy is not asked. The
     target, calldata, value and gas must be the record's
-    (`replacement-changes-transaction`); the trade fee ceiling and gas
-    cap apply; the same intent again returns what is stored; a fee
-    increase needs both fees higher and **the swap's deadline still
-    ahead** (`approval-swap-deadline-passed`): after it the swap cannot
-    execute, so nothing hurries its approval on chain, and the way on is
-    the cancel at that nonce;
+    (`replacement-changes-transaction`); **its spender must still be
+    listed today** (`approval-spender-not-listed`: the record proves it
+    was validated once, not that the configuration still approves it, so
+    a router taken off the list gets no further signature); the trade
+    fee ceiling and gas cap apply; the same intent again, already
+    signed, returns what is stored; anything that asks the key (a fee
+    increase, which needs both fees higher, or the same intent claimed
+    and never signed) needs **the swap's deadline still ahead**
+    (`approval-swap-deadline-passed`): after it the swap cannot execute,
+    so no new signature is made for its approval, and the way on is the
+    cancel at that nonce;
   - anything else (a free nonce, a swap's record, a record of another
     attempt) goes to the policy as before. **A new approval on its own is
     still refused**, to any spender, and so is the held approval with
@@ -437,7 +442,8 @@ A bundle's documents are created in one commit, all or none.
     That is the price of signing a way out without the ledger, which
     stands. The engine therefore confirms a cancel on chain (the nonce
     consumed, no receipt for a hash of the attempt), never from this
-    list alone.
+    list alone. A list that cannot be read does not fail the read: the
+    record is answered with no ways out and a flag that says so.
   - A nonce that holds no trade's record answers "not found", even if a
     way out was recorded there. A record written before approvals named
     their swap reads as a swap and is never replaced as an approval.
@@ -933,8 +939,11 @@ Added on 2026-12-23, each a pull request the owner reads:
   increases, one of which gets `ledger-conflict`; and what stays
   refused: a new approval alone at a free nonce and at a held one, the
   held approval with another spender or amount, another attempt at the
-  nonce, a fee increase past the swap's deadline, past the ceiling, and
-  a bundle with some nonces held and some free. The status reads are
+  nonce, a fee increase past the swap's deadline, past the ceiling, a
+  held approval whose router was taken off the list since (on a restart
+  with the changed configuration), a first signature for a claimed
+  approval past its swap's deadline, and a bundle with some nonces held
+  and some free. The status reads are
   shown to make no key, chain or quote call and no write.
 - **Fork:** an anvil fork pinned to a block, run from a committed state dump
   with no node key in CI: each template's reading against what the router

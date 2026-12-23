@@ -6,7 +6,7 @@
 
 import { afterAll, describe, expect, it } from "vitest";
 import type { Intent } from "../src/intent.js";
-import { ATTEMPT_INDEX, attemptIndexId } from "../src/ledger/records.js";
+import { ATTEMPT_INDEX, attemptIndexId, claimFromIntent, encodeClaim, NONCE_CLAIMS, nonceClaimId } from "../src/ledger/records.js";
 import { RULES, type Refusal, type Rule } from "../src/refusal.js";
 import {
   AERO_TOKEN,
@@ -54,6 +54,9 @@ function v2Swap(input: Partial<Parameters<typeof v2Input>[0]> = {}, overrides: P
 }
 
 /** A Universal Router bundle the real policy signs: WETH's two approvals at 7 and 8, its sale for USDC at 9. */
+/** A token's approval to a spender no router of the test configuration names. */
+const unlistedApproval: Intent = trade({ attemptId: "approve-token", to: WETH, data: erc20Approve(UNKNOWN_SPENDER, ETHER) });
+
 function urWethBundle(): Intent[] {
   return urBundle(WETH, ETHER, execute("0x08", [v2Input({ path: [WETH, USDC], amountIn: ETHER, amountOutMin: 2_980n * 10n ** 6n })]));
 }
@@ -129,6 +132,18 @@ const serviceCases: Partial<Record<Rule, ServiceCase>> = {
       h.clock.now = new Date(Number(DEADLINE) * 1000); // the swap's deadline: it can no longer execute
     },
     intents: [{ ...(urWethBundle()[0] as Intent), maxFeePerGas: 3_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n }],
+  },
+  "approval-spender-not-listed": {
+    policy: "real",
+    // An approval's record from a configuration that listed its spender; today's does not.
+    arrange: (h) => {
+      h.store.put(
+        NONCE_CLAIMS,
+        nonceClaimId(WALLET, CHAIN, 7),
+        encodeClaim(claimFromIntent(unlistedApproval, "2026-12-10T11:00:00.000Z", [], { swapNonce: 8, swapDeadline: DEADLINE })),
+      );
+    },
+    intents: [{ ...unlistedApproval, maxFeePerGas: 3_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n }],
   },
   "bundle-nonce-already-claimed": {
     arrange: (h) => signed(h, [trade({ attemptId: "held", nonce: 8, data: "0x08" })]),

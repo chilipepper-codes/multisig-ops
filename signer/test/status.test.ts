@@ -5,7 +5,7 @@
 import type { Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Intent } from "../src/intent.js";
-import { ATTEMPT_INDEX, attemptIndexId, nonceClaimId, WAYS_OUT, WAYS_OUT_AT } from "../src/ledger/records.js";
+import { ATTEMPT_INDEX, attemptIndexId, NONCE_CLAIMS, nonceClaimId, WAYS_OUT, WAYS_OUT_AT } from "../src/ledger/records.js";
 import { decodeWaysOutAt, recordWayOut, type WayOutEntry } from "../src/ledger/way-out-record.js";
 import { isRefusal } from "../src/refusal.js";
 import type { Signed } from "../src/service.js";
@@ -75,6 +75,7 @@ describe("GET …/attempts/{attemptId} and …/nonces/{nonce}", () => {
       signedHashes: [first.transactions[1]?.hash, second.transactions[0]?.hash, third.transactions[0]?.hash],
       waysOut: [],
       waysOutMayBeIncomplete: true,
+      waysOutUnreadable: false,
     });
     expect(counts()).toEqual(before);
     expect(h.store.commits).toBe(commits);
@@ -169,8 +170,27 @@ describe("GET …/attempts/{attemptId} and …/nonces/{nonce}", () => {
     // An index pointing at a nonce that holds another attempt.
     h.store.put(ATTEMPT_INDEX, attemptIndexId(WALLET, CHAIN, "elsewhere"), { nonce: "9" });
     expect(await call(port, "GET", `${base}/attempts/elsewhere`, engine)).toMatchObject({ status: 422, body: { rule: "ledger-inconsistent" } });
-    // A per-nonce list of ways out that is not one.
+  });
+
+  it("answer the record when the list of ways out at its nonce cannot be read: the list is best effort, the record is not", async () => {
+    const h = await harness();
+    const port = await listen(h.server);
+    const first = await signed(h, bundle());
     h.store.put(WAYS_OUT_AT, nonceClaimId(WALLET, CHAIN, 9), { waysOut: "[1]" });
+    for (const path of [`${base}/nonces/9`, `${base}/attempts/swap`]) {
+      const answer = await call(port, "GET", path, engine);
+      expect(answer.status).toBe(200);
+      expect(answer.body).toMatchObject({
+        nonce: 9,
+        attemptId: "swap",
+        signedHashes: [first.transactions[2]?.hash],
+        waysOut: [],
+        waysOutMayBeIncomplete: true,
+        waysOutUnreadable: true,
+      });
+    }
+    // A record that cannot be read is still a hard failure, whatever the list holds.
+    h.store.put(NONCE_CLAIMS, nonceClaimId(WALLET, CHAIN, 9), { attemptId: "swap" });
     expect(await call(port, "GET", `${base}/nonces/9`, engine)).toMatchObject({ status: 422, body: { rule: "ledger-inconsistent" } });
   });
 

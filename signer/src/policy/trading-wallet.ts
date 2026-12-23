@@ -41,7 +41,7 @@ import { isRefusal, refuse, type Refusal } from "../refusal.js";
 import { readSwap, SWAP_SELECTORS } from "../templates/templates.js";
 import type { SwapReading } from "../templates/swap-reading.js";
 import { findListed, findReserve, findRouter, type ListedToken, type TradeConfig } from "../trade-config.js";
-import { approvalsFor, approvalsMatch } from "./approvals.js";
+import { approvalsFor, approvalsMatch, approvalStillListed } from "./approvals.js";
 import type { AccountPolicy, TradesAllowed } from "./policy.js";
 import { recogniseWayOut } from "./ways-out.js";
 
@@ -58,6 +58,10 @@ export class TradingWalletPolicy implements AccountPolicy {
   ) {}
 
   recogniseWayOut = recogniseWayOut;
+
+  checkHeldApproval(intent: Intent, chain: ChainConfig): Refusal | undefined {
+    return approvalStillListed(intent, chain.trade) ? undefined : refuse("approval-spender-not-listed");
+  }
 
   async classifyTrades(intents: readonly Intent[], account: AccountConfig, chain: ChainConfig): Promise<TradesAllowed | Refusal> {
     const swapIntent = intents.at(-1) as Intent;

@@ -11,7 +11,9 @@ import { describe, expect, it } from "vitest";
 import type { Intent } from "../src/intent.js";
 import { BUDGETS, budgetId } from "../src/ledger/budget-record.js";
 import { claimFromIntent, decodeClaim, encodeClaim, NONCE_CLAIMS, nonceClaimId } from "../src/ledger/records.js";
+import { parseConfig } from "../src/config.js";
 import type { Signed } from "../src/service.js";
+import { MemoryStore } from "./support/memory-store.js";
 import {
   AERO_ROUTER,
   AERO_TOKEN,
@@ -21,6 +23,7 @@ import {
   MEME,
   PERMIT2,
   ROUTER,
+  testConfigJson,
   TRADE_GAS_CAP,
   USDC,
   WALLET,
@@ -225,6 +228,29 @@ describe("what stays refused", () => {
     expect(h.key.signCalls).toBe(4);
   });
 
+  it("an approval whose router was taken off the list since: no fee increase and no signature, of either approval", async () => {
+    const h = await harness();
+    await signed(h, bundle());
+    // The same ledger, the signer restarted on a configuration without the Universal Router.
+    const json = testConfigJson() as { accounts: { chains: { routers: { address: string }[] }[] }[] };
+    for (const account of json.accounts) {
+      for (const chain of account.chains) chain.routers = chain.routers.filter((router) => router.address !== ROUTER);
+    }
+    const delisted = await harness(undefined, h.store, parseConfig(json));
+    const before = snapshot(h);
+    for (const i of [0, 1]) {
+      expect(await delisted.service.sign([at(bundle(), i, higher)])).toMatchObject({ rule: "approval-spender-not-listed" });
+      expect(await delisted.service.sign([at(bundle(), i)])).toMatchObject({ rule: "approval-spender-not-listed" });
+    }
+    expect(delisted.key.signCalls).toBe(0);
+    expect(snapshot(h)).toBe(before);
+    // Aerodrome's router is still listed there: its approval is raised as before.
+    const aero = await harness(undefined, new MemoryStore(), parseConfig(json));
+    const aeroBundle = aerodromeBundle(USDC, 100n * USD, aerodromeSwap({ amountIn: 100n * USD, amountOutMin: 199n * USD, routes: [{ from: USDC, to: AERO_TOKEN }] }));
+    await signed(aero, aeroBundle);
+    expect(await aero.service.sign([at(aeroBundle, 0, higher)])).toMatchObject({ result: "signed" });
+  });
+
   it("a fee increase a second before the deadline is signed", async () => {
     const h = await harness();
     await signed(h, bundle());
@@ -348,9 +374,13 @@ describe("lost responses and restarts", () => {
     expect(await h.service.sign([at(bundle(), 0, higher)])).toMatchObject({ rule: "key-unavailable" });
     expect(record(h, 7)).toMatchObject({ ...higher, signed: undefined, signedHashes: [first.transactions[0]?.hash] });
 
-    // Past the deadline, the same request again still completes it: nothing new is authorised.
     const restarted = await harness(undefined, h.store);
+    // Past the swap's deadline the key is not asked for it: no new signature is made for the approval.
     restarted.clock.now = new Date(Number(DEADLINE) * 1000);
+    expect(await restarted.service.sign([at(bundle(), 0, higher)])).toMatchObject({ rule: "approval-swap-deadline-passed" });
+    expect(restarted.key.signCalls).toBe(0);
+    // While the swap can still execute, the same request again completes it.
+    restarted.clock.now = new Date((Number(DEADLINE) - 1) * 1000);
     const completed = await signed(restarted, [at(bundle(), 0, higher)]);
     expect(record(h, 7)?.signedHashes).toEqual([first.transactions[0]?.hash, completed.transactions[0]?.hash]);
     expect(await signed(restarted, [at(bundle(), 0, higher)])).toEqual(completed);

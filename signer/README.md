@@ -330,16 +330,25 @@ again.
   same attempt, the policy is not asked, and in this order:
   1. the target, calldata, value and gas limit must be the record's
      (`replacement-changes-transaction`);
-  2. the trade's fee ceiling and gas cap (`fee-ceiling`, `gas-cap`);
-  3. the same intent again returns what is stored, or signs now what was
-     claimed and never signed. The swap's deadline is not looked at:
-     nothing new is authorised;
-  4. otherwise it is a fee increase. The swap's deadline must still be
-     ahead (`approval-swap-deadline-passed`): after it the swap cannot
-     execute, so the approval is not hurried on chain, and the way on is
-     the cancel at that nonce. Both fees must be higher
-     (`replacement-fees-not-higher`). The record is rewritten under its
-     version before the key is asked, the hashes signed there before kept.
+  2. its spender must still be listed in today's configuration: a listed
+     Aerodrome router, the Permit2 a listed Universal Router names, or
+     for Permit2's own approval that router
+     (`approval-spender-not-listed`). The record proves the approval was
+     validated with a swap once; a router taken off the list since gets
+     no further signature, not even the stored one. A whole bundle sent
+     again is refused the same way, by the policy;
+  3. the trade's fee ceiling and gas cap (`fee-ceiling`, `gas-cap`);
+  4. the same intent again, already signed, returns what is stored. The
+     swap's deadline is not looked at: nothing new is signed;
+  5. anything that asks the key needs the swap's deadline still ahead
+     (`approval-swap-deadline-passed`): after it the swap cannot execute,
+     so no new signature is made for its approval, and the way on is the
+     cancel at that nonce. That covers a fee increase, and the same
+     intent claimed and never signed (the key did not answer), which is
+     signed now only while the deadline is ahead. For a fee increase
+     both fees must be higher (`replacement-fees-not-higher`), and the
+     record is rewritten under its version before the key is asked, the
+     hashes signed there before kept.
 
   If the ledger cannot be read at this step, the request is refused
   (`ledger-unavailable`), a lone swap included: a trade needs the ledger
@@ -381,7 +390,8 @@ Both answer the same fields: `account`, `chainId`, `nonce`, `attemptId`,
 nonce and deadline of its swap), `to`, `data`, `value`, `gas`, the current
 `maxFeePerGas` and `maxPriorityFeePerGas`, `claimedAt`, `signed` (the
 latest signed transaction's `hash` and `raw`, or `null` when it is claimed
-and not yet signed), `signedHashes`, `waysOut` and `waysOutMayBeIncomplete`.
+and not yet signed), `signedHashes`, `waysOut`, `waysOutMayBeIncomplete`
+and `waysOutUnreadable`.
 Amounts are decimal strings. A record written before approvals named their
 swap reads as `swap`.
 
@@ -392,6 +402,10 @@ swap reads as `swap`.
   `waysOutMayBeIncomplete` is always true: a way out is recorded after it
   is signed, only when the ledger answers within its 2 seconds, so a way
   out signed while the ledger could not be reached is not listed.
+- `waysOutUnreadable` is true when the list at that nonce exists and
+  cannot be read. The read still answers the record, which is the
+  complete part, with `waysOut` empty. A record or an index entry that
+  cannot be read fails the read (`ledger-inconsistent`).
 
 ## Status codes
 

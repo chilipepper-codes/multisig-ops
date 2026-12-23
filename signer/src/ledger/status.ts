@@ -9,7 +9,10 @@
 // signature whose storing failed is not returned, and the same request then
 // completes the record). `waysOut` is best effort: a way out is recorded after
 // it is signed, only when the ledger can be reached within its budget, so a
-// way out signed while the ledger could not be reached is not listed.
+// way out signed while the ledger could not be reached is not listed. A list
+// that cannot be read does not fail the read either: the record, which is the
+// complete part, is answered with no ways out and `waysOutUnreadable`. A
+// record or an index entry that cannot be read still fails it.
 
 import type { Address, Hex } from "viem";
 import type { ApprovalFor, NonceClaim } from "./records.js";
@@ -21,9 +24,11 @@ export interface NonceStatus {
   readonly nonce: number;
   readonly record: NonceClaim;
   readonly waysOut: readonly WayOutAtNonce[];
+  /** The per-nonce list of ways out exists and could not be read; `waysOut` is then empty. */
+  readonly waysOutUnreadable: boolean;
 }
 
-/** What is held at a nonce, or undefined when nothing is. Throws LedgerUnavailable or MalformedRecord. */
+/** What is held at a nonce, or undefined when nothing is. Throws LedgerUnavailable, or MalformedRecord for the record. */
 export async function readNonceStatus(
   store: LedgerStore,
   address: Address,
@@ -33,7 +38,14 @@ export async function readNonceStatus(
   const id = nonceClaimId(address, chainId, nonce);
   const [held, atNonce] = await Promise.all([store.get(NONCE_CLAIMS, id), store.get(WAYS_OUT_AT, id)]);
   if (held === undefined) return undefined;
-  return { nonce, record: decodeClaim(held.data), waysOut: atNonce === undefined ? [] : decodeWaysOutAt(atNonce.data) };
+  const record = decodeClaim(held.data);
+  if (atNonce === undefined) return { nonce, record, waysOut: [], waysOutUnreadable: false };
+  try {
+    return { nonce, record, waysOut: decodeWaysOutAt(atNonce.data), waysOutUnreadable: false };
+  } catch (error) {
+    if (!(error instanceof MalformedRecord)) throw error;
+    return { nonce, record, waysOut: [], waysOutUnreadable: true };
+  }
 }
 
 /**
@@ -81,6 +93,8 @@ export interface StatusView {
   readonly waysOut: readonly WayOutAtNonce[];
   /** Always true: a way out signed while the ledger could not be reached is not listed. */
   readonly waysOutMayBeIncomplete: true;
+  /** True when the list of ways out at this nonce exists and could not be read: `waysOut` is then empty, the rest stands. */
+  readonly waysOutUnreadable: boolean;
 }
 
 export function statusView(accountId: string, chainId: number, status: NonceStatus): StatusView {
@@ -103,6 +117,7 @@ export function statusView(accountId: string, chainId: number, status: NonceStat
     signedHashes: record.signedHashes,
     waysOut: status.waysOut,
     waysOutMayBeIncomplete: true,
+    waysOutUnreadable: status.waysOutUnreadable,
   };
 }
 

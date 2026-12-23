@@ -13,6 +13,7 @@ export const TEST_SWAP_DEADLINE = NOW_SECONDS + 600n;
 export function testPolicy(refusal?: Refusal): AccountPolicy {
   return {
     recogniseWayOut,
+    checkHeldApproval: () => undefined,
     classifyTrades: () => Promise.resolve(refusal ?? { result: "allowed", swapDeadline: TEST_SWAP_DEADLINE }),
   };
 }
@@ -20,5 +21,6 @@ export function testPolicy(refusal?: Refusal): AccountPolicy {
 /** A policy whose trade rules cannot run at all: every call throws. */
 export const brokenTradePolicy: AccountPolicy = {
   recogniseWayOut,
+  checkHeldApproval: () => undefined,
   classifyTrades: () => Promise.reject(new Error("the trade rules cannot run")),
 };

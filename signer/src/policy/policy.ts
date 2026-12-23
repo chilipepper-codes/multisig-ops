@@ -41,6 +41,15 @@ export interface AccountPolicy {
   recogniseWayOut(intent: Intent, account: AccountConfig, chain: ChainConfig): WayOutKind | Refusal | undefined;
 
   /**
+   * An approval the ledger holds for an attempt, asked for again on its own
+   * (the same intent, or with higher fees): undefined when its spender is
+   * still one this configuration approves, a refusal when it has been taken
+   * off the list since the approval was validated with its swap. Like a way
+   * out's recognition it reads the intent and the configuration only.
+   */
+  checkHeldApproval(intent: Intent, chain: ChainConfig): Refusal | undefined;
+
+  /**
    * One trade, or a bundle (an approval with the swap it serves), none of
    * them a way out. A check that cannot run refuses the trade, never throws
    * past it.

@@ -20,12 +20,15 @@
 // service first asks approvalToReplace() whether the nonce holds an approval's
 // record for that same attempt; if it does, the policy is not asked, and
 // replaceApproval() decides:
-//   - the same intent again: what was signed is returned as stored, or
-//     signed now if it was claimed and never signed. Nothing new is
-//     authorised, so the swap's deadline is not looked at;
-//   - otherwise a fee increase, only while the swap's deadline is still
-//     ahead: after it the swap cannot execute, so the approval is not hurried
-//     on chain, and the way on is the cancel at that nonce.
+//   - the same intent again, already signed: what was signed is returned as
+//     stored. Nothing new is signed, so the swap's deadline is not looked at;
+//   - anything that asks the key (the same intent claimed and never signed,
+//     or a fee increase): only while the swap's deadline is still ahead.
+//     After it the swap cannot execute, so no new signature is made for its
+//     approval, and the way on is the cancel at that nonce.
+// Before either, the service asks the policy whether the approval's spender
+// is still listed today (checkHeldApproval): the record proves the approval
+// was validated once, not that the configuration still approves it.
 // Any other lone intent (a free nonce, a swap's record, a record of another
 // attempt) goes to the policy as before, so a new lone approval is refused
 // there with the rule it always was.
@@ -160,13 +163,14 @@ export class NeverSendTwice {
 
   /**
    * An approval's record found by approvalToReplace(), after the trade fee
-   * ceiling and gas cap: the same intent again, or a fee increase while the
-   * swap it was signed for can still execute.
+   * ceiling and gas cap: the same intent again, or a fee increase. The key is
+   * asked only while the swap it was signed for can still execute.
    */
   async replaceApproval(address: Address, chainId: number, intent: Intent, held: HeldApproval): Promise<Claim | Refusal> {
     return this.orRefuse(async () => {
       const { record } = held;
-      if (record.intentHash === intentHash(intent)) {
+      const sameIntent = record.intentHash === intentHash(intent);
+      if (sameIntent && record.signed !== undefined) {
         return { address, chainId, entries: [{ intent, recordId: held.recordId, record, version: held.version }] };
       }
       const nowSeconds = BigInt(Math.floor(this.now().getTime() / 1000));
@@ -176,6 +180,8 @@ export class NeverSendTwice {
           `The swap at nonce ${record.approvalFor.swapNonce} had its deadline at ${record.approvalFor.swapDeadline}; now ${nowSeconds}.`,
         );
       }
+      // Claimed and never signed (the key did not answer): the same request signs it now.
+      if (sameIntent) return { address, chainId, entries: [{ intent, recordId: held.recordId, record, version: held.version }] };
       if (!feesHigher(record, intent)) return refuse("replacement-fees-not-higher");
       return this.rewrite(address, chainId, intent, held.recordId, record, held.version);
     });

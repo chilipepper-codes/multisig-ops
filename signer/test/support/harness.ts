@@ -151,8 +151,11 @@ export interface Harness {
   readonly clock: { now: Date };
 }
 
-/** A fresh instance; pass `store` to start a new service on an existing ledger, as after a restart. */
-export async function harness(policy?: AccountPolicy, store: MemoryStore = new MemoryStore()): Promise<Harness> {
+/**
+ * A fresh instance; pass `store` to start a new service on an existing ledger, as after a restart,
+ * and `config` when that restart is on a changed configuration.
+ */
+export async function harness(policy?: AccountPolicy, store: MemoryStore = new MemoryStore(), config: SignerConfig = TEST_CONFIG): Promise<Harness> {
   const key = new FakeKey(ANVIL_KEY_0, ANVIL_KEY_2);
   const clock = { now: NOW };
   const chain = new FakeChain();
@@ -160,7 +163,7 @@ export async function harness(policy?: AccountPolicy, store: MemoryStore = new M
   const receipts = new FakeReceipts();
   const logger = new RecordingLogger();
   const { service, server } = await start({
-    config: TEST_CONFIG,
+    config,
     keyFor: () => key,
     ledgerStore: store,
     chainNonces: chain,

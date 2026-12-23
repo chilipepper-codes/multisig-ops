@@ -227,6 +227,9 @@ export class SignerService {
       const held = await this.parts.neverSendTwice.approvalToReplace(account.address, chain.chainId, intent);
       if (isRefusal(held)) return held;
       if (held !== undefined) {
+        // The policy is not asked again, but the spender must still be listed today.
+        const listed = policy.checkHeldApproval(intent, chain);
+        if (listed !== undefined) return listed;
         const bounds = tradeFeeBounds(intents, chain);
         if (bounds !== undefined) return bounds;
         const claim = await this.parts.neverSendTwice.replaceApproval(account.address, chain.chainId, intent, held);
