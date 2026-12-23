@@ -16,7 +16,8 @@ import type { Intent } from "../intent.js";
 import type { Refusal } from "../refusal.js";
 import type { BudgetDebit } from "../rules/budget.js";
 
-export type WayOutKind = "native-transfer" | "token-transfer" | "approval-to-zero" | "cancel";
+export const WAY_OUT_KINDS = ["native-transfer", "token-transfer", "approval-to-zero", "cancel"] as const;
+export type WayOutKind = (typeof WAY_OUT_KINDS)[number];
 
 export interface TradesAllowed {
   readonly result: "allowed";

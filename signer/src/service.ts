@@ -21,11 +21,16 @@
 //      same commit);
 //   5. the key signs what is still unsigned, and the ledger stores it.
 // A bundle is signed whole or not at all.
+//
+// The status reads (attemptStatus, nonceStatus) read the ledger only: no
+// key, no chain, no policy, no quote (ledger/status.ts).
 
 import type { Address, Hex } from "viem";
 import { findAccount, findChain, type AccountConfig, type ChainConfig, type SignerConfig } from "./config.js";
 import { unsignedTransaction, type Intent } from "./intent.js";
-import type { LedgerStore } from "./ledger/store.js";
+import { readAttemptStatus, readNonceStatus, statusView, type NonceStatus, type StatusView } from "./ledger/status.js";
+import { MalformedRecord } from "./ledger/records.js";
+import { LedgerUnavailable, type LedgerStore } from "./ledger/store.js";
 import { recordWayOutWithin, WAY_OUT_RECORD_BUDGET_MS } from "./ledger/way-out-record.js";
 import type { Logger } from "./log.js";
 import type { AccountPolicy, WayOutKind } from "./policy/policy.js";
@@ -137,6 +142,33 @@ export class SignerService {
         },
       })),
     };
+  }
+
+  /** What is held for an attempt, by its id; undefined when the account, chain or attempt is unknown. */
+  async attemptStatus(accountId: string, chainId: number, attemptId: string): Promise<StatusView | Refusal | undefined> {
+    return this.status(accountId, chainId, (address) => readAttemptStatus(this.parts.ledgerStore, address, chainId, attemptId));
+  }
+
+  /** What is held at a nonce; undefined when the account or chain is unknown or nothing is held. */
+  async nonceStatus(accountId: string, chainId: number, nonce: number): Promise<StatusView | Refusal | undefined> {
+    return this.status(accountId, chainId, (address) => readNonceStatus(this.parts.ledgerStore, address, chainId, nonce));
+  }
+
+  private async status(
+    accountId: string,
+    chainId: number,
+    read: (address: Address) => Promise<NonceStatus | undefined>,
+  ): Promise<StatusView | Refusal | undefined> {
+    const account = findAccount(this.parts.config, accountId);
+    if (account === undefined || findChain(account, chainId) === undefined) return undefined;
+    try {
+      const status = await read(account.address);
+      return status === undefined ? undefined : statusView(account.id, chainId, status);
+    } catch (error) {
+      if (error instanceof LedgerUnavailable) return refuse("ledger-unavailable");
+      if (error instanceof MalformedRecord) return refuse("ledger-inconsistent", error.message);
+      throw error;
+    }
   }
 
   /**
