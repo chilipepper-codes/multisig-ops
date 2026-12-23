@@ -324,6 +324,40 @@ A bundle's documents are created in one commit, all or none.
   with the same target, calldata and value, and higher fees. In a bundle each
   transaction is replaced on its own; replacing the swap does not need the
   approval again.
+- **An approval is replaced on its own too** (owner, 2026-12-23; ADR-002
+  D33). As first built it could not be. The policy refuses an approval
+  that arrives without its swap, rightly, since it cannot tell which swap
+  it is for; so a fee increase for the token's approval alone came back
+  `approval-not-for-its-swap`, for Permit2's approval alone
+  `not-a-wallet-transaction`, and a stuck approval could not be hurried.
+  The ledger knows what the policy cannot. When a bundle is first
+  claimed, each approval's record names the swap it was validated with:
+  that swap's nonce and deadline. A request of one intent is then looked
+  up in the ledger before the policy is asked:
+  - its nonce holds an approval's record for the same attempt: it is that
+    approval again or its replacement, and the policy is not asked. The
+    target, calldata, value and gas must be the record's
+    (`replacement-changes-transaction`); the trade fee ceiling and gas
+    cap apply; the same intent again returns what is stored; a fee
+    increase needs both fees higher and **the swap's deadline still
+    ahead** (`approval-swap-deadline-passed`): after it the swap cannot
+    execute, so nothing hurries its approval on chain, and the way on is
+    the cancel at that nonce;
+  - anything else (a free nonce, a swap's record, a record of another
+    attempt) goes to the policy as before. **A new approval on its own is
+    still refused**, to any spender, and so is the held approval with
+    another spender or amount. Nothing is signed here that was not
+    validated with a swap before.
+- **A bundle is replaced as a bundle.** A bundle whose every nonce is held
+  passes the policy whole, as a first request does, and then each entry is
+  the same intent as its record or a replacement of it by the same
+  attempt (`bundle-nonce-already-claimed` for another attempt's nonce).
+  The rewritten records go in one commit, each under its version: all or
+  none. A bundle with some nonces held and some free stays refused. The
+  bundle must still be whole: the swap with exactly its approvals. Once
+  an approval has landed, the rest is raised one transaction at a time.
+- **No replacement is debited:** the attempt was debited when it was
+  first claimed.
 - **A different trade at a nonce already claimed** is refused.
 - **A trade already signed at one nonce is not signed at another** while the
   first nonce is unconsumed on chain (above).
@@ -384,7 +418,29 @@ A bundle's documents are created in one commit, all or none.
   leaves a claimed record, and the same intent then completes it.
 - **A way out is recorded after it is signed, when the ledger can be
   reached.** If it takes a nonce a trade holds, it replaces that trade on
-  chain when its fees are higher, and the record says so.
+  chain when its fees are higher, and the record says so. Each is also
+  listed in one document per nonce, written in the same commit, so that a
+  status read can show the ways out at a nonce.
+- **What was signed can be read back** (owner, 2026-12-23; ADR-002 D33):
+  `GET /v1/accounts/{account}/chains/{chainId}/attempts/{attemptId}` and
+  `.../nonces/{nonce}` (section 3). They answer from the ledger alone:
+  no key, no chain, no policy, no quote, and they write nothing. Each
+  transaction of a bundle is its own attempt, so a slice is read by its
+  attempts; an approval's answer names its swap's nonce and deadline.
+  - **The list of signed hashes is complete for trades.** A signature is
+    stored on its record before it is returned; one whose storing failed
+    is not returned, and the same request then completes the record. So
+    "the nonce is consumed and none of these hashes has a receipt" proves
+    that no transaction of the attempt landed.
+  - **The list of ways out is best effort**, and the answer says so: a
+    way out signed while the ledger could not be reached is not on it.
+    That is the price of signing a way out without the ledger, which
+    stands. The engine therefore confirms a cancel on chain (the nonce
+    consumed, no receipt for a hash of the attempt), never from this
+    list alone.
+  - A nonce that holds no trade's record answers "not found", even if a
+    way out was recorded there. A record written before approvals named
+    their swap reads as a swap and is never replaced as an approval.
 
 Firestore's free tier (1 GiB, 50,000 reads and 20,000 writes a day, one
 database per project, the `(default)` one) is far above this load.
@@ -868,10 +924,25 @@ Added on 2026-12-23, each a pull request the owner reads:
   node does not know, for a receipt that says it landed, for a hash the
   signer did not sign for that buy, for a consumed nonce with no receipt
   of ours, or when the read fails; a fee bump's earlier signature that
-  landed keeps the debit.
+  landed keeps the debit. And for the replacements of 2026-12-23: the
+  three refusals the owner met, reproduced against the code before the
+  fix; an approval raised alone, of each kind; a whole bundle raised; a
+  bundle that landed in part, raised one transaction at a time; a lost
+  response (the same request again returns the stored signature, the key
+  asked once); a restart on the same ledger; two concurrent fee
+  increases, one of which gets `ledger-conflict`; and what stays
+  refused: a new approval alone at a free nonce and at a held one, the
+  held approval with another spender or amount, another attempt at the
+  nonce, a fee increase past the swap's deadline, past the ceiling, and
+  a bundle with some nonces held and some free. The status reads are
+  shown to make no key, chain or quote call and no write.
 - **Fork:** an anvil fork pinned to a block, run from a committed state dump
   with no node key in CI: each template's reading against what the router
-  does (section 7).
+  does (section 7); and a bundle left unmined, each of its transactions
+  raised alone and broadcast over the original, after which the raised
+  ones are mined in nonce order, the originals have no receipt, and the
+  swap paid at least its minimum (Universal Router through Permit2 on
+  Robinhood Chain's state, Aerodrome on Base's).
 - **Against the real services, on the test instance only:** the Firestore
   preconditions and transaction, the KMS signature and its recovery, the
   import of a browser-wrapped key. These are the facts marked below.
