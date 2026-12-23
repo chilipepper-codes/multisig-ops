@@ -19,6 +19,7 @@ import {
   TOKEN,
   trade,
   TRADE_GAS_CAP,
+  PERMIT2,
   UNKNOWN_SPENDER,
   WAY_OUT_FEE_CEILING,
   waysOut,
@@ -240,5 +241,46 @@ describe("the must-fail list", () => {
 
   it("has a case for every rule", () => {
     expect([...covered].sort()).toEqual(Object.keys(RULES).sort());
+  });
+});
+
+// A bundle's approval is replaced alone only at a nonce whose record is that
+// approval's, for the same attempt, with the same transaction (ADR-003
+// section 5). Everything else a lone approval can be stays refused, nothing
+// signed and nothing written.
+describe("a lone approval, after the replacement of approvals", () => {
+  const raise = { maxFeePerGas: 3_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n };
+  const approval = (i: 0 | 1, overrides: Partial<Intent> = {}): Intent => ({ ...(urWethBundle()[i] as Intent), ...raise, ...overrides });
+  const cases: [string, boolean, (h: Harness) => void, Intent, Rule][] = [
+    ["the token's approval at a free nonce", false, () => undefined, approval(0), "approval-not-for-its-swap"],
+    ["Permit2's approval at a free nonce", false, () => undefined, approval(1), "not-a-wallet-transaction"],
+    ["at a held nonce, another spender", true, () => undefined, approval(0, { data: erc20Approve(ROUTER, ETHER) }), "replacement-changes-transaction"],
+    ["at a held nonce, another amount", true, () => undefined, approval(0, { data: erc20Approve(PERMIT2, ETHER - 1n) }), "replacement-changes-transaction"],
+    ["at a held nonce, another gas limit", true, () => undefined, approval(0, { gas: 310_000n }), "replacement-changes-transaction"],
+    ["at a held nonce, a value", true, () => undefined, approval(1, { value: 1n }), "replacement-changes-transaction"],
+    ["at a held nonce, another attempt", true, () => undefined, approval(0, { attemptId: "other" }), "approval-not-for-its-swap"],
+    ["at the held swap's nonce", true, () => undefined, approval(0, { nonce: 9, attemptId: "swap" }), "approval-not-for-its-swap"],
+    ["at a held nonce, fees not both higher", true, () => undefined, approval(0, { maxPriorityFeePerGas: 1_000_000_000n }), "replacement-fees-not-higher"],
+    ["at a held nonce, over the fee ceiling", true, () => undefined, approval(0, { maxFeePerGas: FEE_CEILING + 1n }), "fee-ceiling"],
+    [
+      "at a held nonce, after the swap's deadline",
+      true,
+      (h) => {
+        h.clock.now = new Date(Number(DEADLINE + 1n) * 1000);
+      },
+      approval(1),
+      "approval-swap-deadline-passed",
+    ],
+  ];
+  it.each(cases)("%s is refused", async (_name, held, arrange, intent, rule) => {
+    const h = await harness();
+    if (held) await signed(h, urWethBundle());
+    arrange(h);
+    const calls = h.key.signCalls;
+    const ledger = JSON.stringify([...h.store.documents.entries()]);
+    const result = await h.service.sign([intent]);
+    expect(result).toMatchObject({ result: "refused", rule });
+    expect(h.key.signCalls).toBe(calls);
+    expect(JSON.stringify([...h.store.documents.entries()])).toBe(ledger);
   });
 });

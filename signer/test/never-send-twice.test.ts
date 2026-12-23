@@ -207,6 +207,21 @@ describe("a replacement", () => {
     expect((await sign(h, [{ ...(bundle[1] as Intent), ...fees }])).transactions).toHaveLength(1);
   });
 
+  it("in a bundle, is refused whole when a held nonce is another attempt's, or when some nonces are held and some free", async () => {
+    const h = await harness(testPolicy());
+    const bundle = [trade({ attemptId: "approve", data: "0x01" }), trade({ attemptId: "swap", nonce: 8, data: "0x02" })];
+    await sign(h, bundle);
+    const before = JSON.stringify([...h.store.documents.entries()]);
+    expect(await h.service.sign([{ ...(bundle[0] as Intent), ...higher }, { ...(bundle[1] as Intent), ...higher, attemptId: "other" }])).toMatchObject({
+      rule: "bundle-nonce-already-claimed",
+    });
+    expect(await h.service.sign([{ ...(bundle[1] as Intent), ...higher }, trade({ attemptId: "next", nonce: 9, data: "0x03" })])).toMatchObject({
+      rule: "bundle-nonce-already-claimed",
+    });
+    expect(JSON.stringify([...h.store.documents.entries()])).toBe(before);
+    expect(h.key.signCalls).toBe(2);
+  });
+
   it("is refused when the record changed since it was read", async () => {
     const h = await harness(testPolicy());
     await sign(h, [trade()]);
