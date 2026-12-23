@@ -226,7 +226,7 @@ describe("a listed token against anything else", () => {
     const atWethFloor = swap(v2([WETH, USDC], ETHER, WETH_SALE_FLOOR));
     expect(await policy.classifyTrades([atWethFloor], account, chain)).toMatchObject({ rule: "listed-token-below-quote" });
     const atQuote = swap(v2([WETH, USDC], ETHER, WETH_SALE_QUOTE));
-    expect(await policy.classifyTrades([atQuote], account, chain)).toEqual({ result: "allowed" });
+    expect(await policy.classifyTrades([atQuote], account, chain)).toEqual({ result: "allowed", swapDeadline: DEADLINE });
     const belowQuote = swap(v2([WETH, USDC], ETHER, WETH_SALE_QUOTE - 1n));
     expect(await policy.classifyTrades([belowQuote], account, chain)).toMatchObject({ rule: "listed-token-below-quote" });
   });
@@ -238,7 +238,7 @@ describe("a listed token against anything else", () => {
     if (account === undefined) throw new Error("no account");
     // USDC listed against MEME: WETH for USDC is still WETH's pool's pair, held to WETH's floor.
     const chain = usdcListedAgainst(MEME);
-    expect(await policy.classifyTrades([swap(v2([WETH, USDC], ETHER, WETH_SALE_FLOOR))], account, chain)).toEqual({ result: "allowed" });
+    expect(await policy.classifyTrades([swap(v2([WETH, USDC], ETHER, WETH_SALE_FLOOR))], account, chain)).toEqual({ result: "allowed", swapDeadline: DEADLINE });
     expect(await policy.classifyTrades([swap(v2([WETH, USDC], ETHER, WETH_SALE_FLOOR - 1n))], account, chain)).toMatchObject({
       rule: "listed-token-below-quote",
     });
@@ -297,6 +297,7 @@ describe("a reserve asset that is also listed", () => {
   it("ether in, a reserve stablecoin that is not its pool's other side out: a debit", async () => {
     expect(await classify(new FakeChainCaller(), swap(v2([WETH, DAI], ETHER / 10n, 1n)))).toEqual({
       result: "allowed",
+      swapDeadline: DEADLINE,
       budgetDebit: { microDollars: TENTH_ETHER_DOLLARS, budget: withDai.trade.budget },
     });
   });
@@ -305,6 +306,7 @@ describe("a reserve asset that is also listed", () => {
     // 100 DAI at par; a sale for a reserve asset would carry no debit.
     expect(await classify(new FakeChainCaller(), swap(v2([DAI, WETH], 100n * ETHER, 1n)))).toEqual({
       result: "allowed",
+      swapDeadline: DEADLINE,
       budgetDebit: { microDollars: 100n * USD, budget: withDai.trade.budget },
     });
   });
@@ -348,7 +350,7 @@ describe("a reserve asset that is also listed", () => {
     ] as const) {
       const amountIn = 1_000_000n;
       const floor = quoteFloor(quoteOf(tokenIn, tokenOut, amountIn), 100);
-      expect(await classify(caller, swap(v2([tokenIn, tokenOut], amountIn, floor)), chain)).toEqual({ result: "allowed" });
+      expect(await classify(caller, swap(v2([tokenIn, tokenOut], amountIn, floor)), chain)).toEqual({ result: "allowed", swapDeadline: DEADLINE });
       expect(await classify(caller, swap(v2([tokenIn, tokenOut], amountIn, floor - 1n)), chain)).toMatchObject({
         rule: "listed-token-below-quote",
       });

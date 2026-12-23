@@ -27,7 +27,7 @@ import {
   WETH,
   type Harness,
 } from "./support/harness.js";
-import { erc20Approve, execute, urBundle, v2Input } from "./support/swaps.js";
+import { DEADLINE, erc20Approve, execute, urBundle, v2Input } from "./support/swaps.js";
 import { call, listen, wireIntent } from "./support/http-client.js";
 import { testPolicy } from "./support/test-policy.js";
 
@@ -50,6 +50,11 @@ const ETHER = 10n ** 18n;
 function v2Swap(input: Partial<Parameters<typeof v2Input>[0]> = {}, overrides: Partial<Intent> = {}, deadline?: bigint): Intent {
   const data = execute("0x08", [v2Input({ path: [WETH, USDC], amountIn: ETHER, amountOutMin: 2_980n * 10n ** 6n, ...input })], deadline);
   return trade({ to: ROUTER, data, ...overrides });
+}
+
+/** A Universal Router bundle the real policy signs: WETH's two approvals at 7 and 8, its sale for USDC at 9. */
+function urWethBundle(): Intent[] {
+  return urBundle(WETH, ETHER, execute("0x08", [v2Input({ path: [WETH, USDC], amountIn: ETHER, amountOutMin: 2_980n * 10n ** 6n })]));
 }
 
 const serviceCases: Partial<Record<Rule, ServiceCase>> = {
@@ -115,6 +120,14 @@ const serviceCases: Partial<Record<Rule, ServiceCase>> = {
   "replacement-fees-not-higher": {
     arrange: (h) => signed(h, [trade()]),
     intents: [trade({ maxFeePerGas: 3_000_000_000n })],
+  },
+  "approval-swap-deadline-passed": {
+    policy: "real",
+    arrange: async (h) => {
+      await signed(h, urWethBundle());
+      h.clock.now = new Date(Number(DEADLINE) * 1000); // the swap's deadline: it can no longer execute
+    },
+    intents: [{ ...(urWethBundle()[0] as Intent), maxFeePerGas: 3_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n }],
   },
   "bundle-nonce-already-claimed": {
     arrange: (h) => signed(h, [trade({ attemptId: "held", nonce: 8, data: "0x08" })]),

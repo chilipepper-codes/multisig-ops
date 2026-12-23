@@ -36,7 +36,25 @@ describe("the ledger's records", () => {
     expect(decodeClaim(oldFormat(encodeClaim(claim))).signedHashes).toEqual([]);
   });
 
+  const approval = claimFromIntent(trade(), "2026-12-10T12:00:00.000Z", [], { swapNonce: 9, swapDeadline: 1_765_368_600n });
+
+  it("round-trip an approval's record, with the swap it was validated with; a swap's record holds none", () => {
+    expect(decodeClaim(encodeClaim(approval))).toEqual(approval);
+    expect(decodeClaim(encodeClaim(approval)).approvalFor).toEqual({ swapNonce: 9, swapDeadline: 1_765_368_600n });
+    expect(encodeClaim(claim)).toMatchObject({ approvalForSwapNonce: null, approvalForSwapDeadline: null });
+    expect(decodeClaim(encodeClaim(claim)).approvalFor).toBeUndefined();
+  });
+
+  it("read a record written before the field existed as no approval's", () => {
+    const oldFormat = Object.fromEntries(Object.entries(encodeClaim(approval)).filter(([field]) => !field.startsWith("approvalFor")));
+    expect(decodeClaim(oldFormat).approvalFor).toBeUndefined();
+  });
+
   it.each([
+    ["an approval's swap nonce without its deadline", { ...encodeClaim(approval), approvalForSwapDeadline: null }],
+    ["an approval's deadline without its swap nonce", { ...encodeClaim(claim), approvalForSwapDeadline: "1" }],
+    ["an approval's swap nonce that is not a nonce", { ...encodeClaim(approval), approvalForSwapNonce: "09" }],
+    ["an approval's deadline that is not an amount", { ...encodeClaim(approval), approvalForSwapDeadline: "-1" }],
     ["a signed transaction without its hash", { ...encodeClaim(signed), signedHash: null }],
     ["no signed fields at all", Object.fromEntries(Object.entries(encodeClaim(claim)).filter(([k]) => !k.startsWith("signed")))],
     ["an amount that is not one", { ...encodeClaim(claim), value: "1e18" }],

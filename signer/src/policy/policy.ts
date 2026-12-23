@@ -20,6 +20,12 @@ export type WayOutKind = "native-transfer" | "token-transfer" | "approval-to-zer
 
 export interface TradesAllowed {
   readonly result: "allowed";
+  /**
+   * The swap's deadline, in seconds, as its template read it. The ledger
+   * writes it on the bundle's approvals' records: an approval is replaced on
+   * its own only while its swap can still execute (rules/never-send-twice.ts).
+   */
+  readonly swapDeadline: bigint;
   /** A buy of an unlisted token: what it charges to the budget, debited with the claim. */
   readonly budgetDebit?: BudgetDebit;
 }

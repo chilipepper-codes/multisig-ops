@@ -79,14 +79,19 @@ export class TradingWalletPolicy implements AccountPolicy {
     if (expected === undefined || !approvalsMatch(approvals, expected)) return refuse("approval-not-for-its-swap");
 
     try {
-      return await this.applyCases(swap, trade, chain.chainId);
+      const allowed = await this.applyCases(swap, trade, chain.chainId);
+      return isRefusal(allowed) ? allowed : { ...allowed, swapDeadline: swap.deadline };
     } catch (error) {
       if (error instanceof QuoteUnavailable) return refuse("quote-unavailable", error.message);
       throw error;
     }
   }
 
-  private async applyCases(swap: SwapReading, trade: TradeConfig, chainId: number): Promise<TradesAllowed | Refusal> {
+  private async applyCases(
+    swap: SwapReading,
+    trade: TradeConfig,
+    chainId: number,
+  ): Promise<Omit<TradesAllowed, "swapDeadline"> | Refusal> {
     const listedIn = findListed(trade, swap.tokenIn);
     const listedOut = findListed(trade, swap.tokenOut);
 

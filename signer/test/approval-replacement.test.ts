@@ -24,15 +24,21 @@ function raised(intent: Intent | undefined): Intent {
   return { ...(intent as Intent), ...higher };
 }
 
-describe("the owner's finding, as the code stood at bbe42ad", () => {
-  it("refuses a fee increase of the token approval alone, of the Permit2 approval alone and of the whole bundle; the swap alone passes", async () => {
+describe("the owner's finding, fixed", () => {
+  // At bbe42ad these were refused `approval-not-for-its-swap`,
+  // `not-a-wallet-transaction` and `bundle-nonce-already-claimed`; the swap
+  // alone passed.
+  it("signs a fee increase of the token approval alone, of the Permit2 approval alone, of the whole bundle and of the swap alone", async () => {
     const h = await harness();
     const bundle = urBundle(WETH, ETHER, swapData());
     expect(await h.service.sign(bundle)).toMatchObject({ result: "signed" });
 
-    expect(await h.service.sign([raised(bundle[0])])).toMatchObject({ rule: "approval-not-for-its-swap" });
-    expect(await h.service.sign([raised(bundle[1])])).toMatchObject({ rule: "not-a-wallet-transaction" });
-    expect(await h.service.sign(bundle.map(raised))).toMatchObject({ rule: "bundle-nonce-already-claimed" });
+    expect(await h.service.sign([raised(bundle[0])])).toMatchObject({ result: "signed" });
+    expect(await h.service.sign([raised(bundle[1])])).toMatchObject({ result: "signed" });
     expect(await h.service.sign([raised(bundle[2])])).toMatchObject({ result: "signed" });
+
+    const fresh = await harness();
+    expect(await fresh.service.sign(bundle)).toMatchObject({ result: "signed" });
+    expect(await fresh.service.sign(bundle.map(raised))).toMatchObject({ result: "signed" });
   });
 });

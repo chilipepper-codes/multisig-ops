@@ -5,11 +5,15 @@
 import type { AccountPolicy } from "../../src/policy/policy.js";
 import { recogniseWayOut } from "../../src/policy/ways-out.js";
 import type { Refusal } from "../../src/refusal.js";
+import { NOW_SECONDS } from "./intents.js";
+
+/** The swap deadline the test policy reports: ten minutes after the harness's clock. */
+export const TEST_SWAP_DEADLINE = NOW_SECONDS + 600n;
 
 export function testPolicy(refusal?: Refusal): AccountPolicy {
   return {
     recogniseWayOut,
-    classifyTrades: () => Promise.resolve(refusal ?? { result: "allowed" }),
+    classifyTrades: () => Promise.resolve(refusal ?? { result: "allowed", swapDeadline: TEST_SWAP_DEADLINE }),
   };
 }
 

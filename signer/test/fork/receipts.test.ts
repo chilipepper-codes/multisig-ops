@@ -124,7 +124,7 @@ describe.skipIf(binary === null && !inCi).each(CHAINS.map((name) => [name] as co
     };
     const bump: Intent = { ...intent, maxFeePerGas: 200_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n };
     const signThrough = async (asked: Intent, debit?: { microDollars: bigint; budget: typeof BUDGET }): Promise<SignedTransaction> => {
-      const claim = await rules.claim(TEST_WALLET, chainId, [asked], debit);
+      const claim = await rules.claim(TEST_WALLET, chainId, [asked], { ...(debit === undefined ? {} : { budgetDebit: debit }), swapDeadline: reading.deadline });
       if (isRefusal(claim)) throw new Error(`refused: ${claim.rule}`);
       const signed = await signTransaction(key, TEST_WALLET, unsignedTransaction(asked));
       const stored = await rules.complete(claim, new Map([[0, signed]]));
@@ -161,7 +161,10 @@ describe.skipIf(binary === null && !inCi).each(CHAINS.map((name) => [name] as co
 
     // The same swap again, a new attempt: its first nonce is consumed on chain, so it may be claimed.
     const second: Intent = { ...intent, attemptId: "buy-2", nonce: nonce + 2 };
-    const claim = await rules.claim(TEST_WALLET, chainId, [second], { microDollars: 600n * USD, budget: BUDGET });
+    const claim = await rules.claim(TEST_WALLET, chainId, [second], {
+      budgetDebit: { microDollars: 600n * USD, budget: BUDGET },
+      swapDeadline: reading.deadline,
+    });
     expect(claim).not.toHaveProperty("rule");
     const budget = decodeBudget(store.documents.get(`${BUDGETS}/${budgetId(TEST_WALLET, chainId)}`)?.data ?? {});
     expect(budget.map((d) => [d.attemptId, d.outcome])).toEqual([
