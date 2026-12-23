@@ -41,6 +41,23 @@ built, and nothing in it changes those rules.
 - **Changed on 2026-12-15** (owner; ADR-002 D27): an unlisted token is
   signed against another unlisted token (section 6), and a buy whose
   transaction reverted gets its budget back (section 5).
+- **Decided on 2026-12-23** (owner; ADR-002 D30, D33, D34, D38), after the
+  owner read pull requests 3 to 7. None of it is in those pull requests:
+  1. **A bundle's approvals are replaced like its swap, and an attempt's
+     status is read without a signature** (D33). The owner found that a
+     fee increase for an approval alone, and for a whole bundle, was
+     refused. Fixed in a pull request of its own on top of this one,
+     which carries the change to section 5 and its tests.
+  2. **The lighter policy of section 6 is superseded by the guard's
+     trading checks, applied when signing** (D30). Section 6 describes
+     what is built and in force; section 6b specifies what replaces it,
+     in phase 2b.
+  3. **A paper request is evaluated by the same policy against a paper
+     ledger, and no signature is made** (D38; section 6b, phase 2b).
+  4. **The wallet's freeze** is a flag in the ledger the signer reads
+     when signing a trade (D34; section 6b, phase 2b). The instant stop
+     that exists today is unchanged: the owner revokes the service's
+     permission on the key (section 11).
 
 ## Context: the problems
 
@@ -125,6 +142,26 @@ against its own list as well.
 - `POST /v1/accounts/{account}/import-job` and `POST
   /v1/accounts/{account}/import`: the wallet's creation (section 8). Both
   refuse once the account has a key.
+
+**Added by the decisions of 2026-12-23**, each in the pull request or
+phase named:
+
+- `GET /v1/accounts/{account}/chains/{chainId}/attempts/{attemptId}` and
+  `GET /v1/accounts/{account}/chains/{chainId}/nonces/{nonce}` (D33; the
+  pull request on top of this one): what the ledger holds for an attempt
+  or a nonce. For each nonce: whether it is a swap or an approval of one,
+  the transaction signed there now, and the hash of every transaction
+  signed there for the attempt, with the ways out recorded at that nonce
+  as far as they were recorded. They read the ledger only: no quote, no
+  chain, no KMS, and they change nothing.
+- `POST /v1/evaluate` (D38; phase 2b): the body of `/v1/sign` with
+  `"mode": "paper"`. The answer is `would-sign` with what each limit has
+  left, or the refusal a live request would get. It never reaches the
+  KMS client and returns no signature and no raw transaction.
+- `POST /v1/accounts/{account}/chains/{chainId}/outcomes` (D38; phase
+  2b), paper mode only: the paper executor reports a simulated slice's
+  outcome (received amount, or reverted), which settles its paper
+  reservation as a receipt settles a live one.
 
 The signer signs transactions only. It never signs typed data or a message,
 so a router command that carries a signed permit cannot be served and its
@@ -468,7 +505,8 @@ the quote, the chain read, the ledger or a template cannot be read, the swap
 is refused with the reason, and every way out above still signs.
 
 **The quote is the pool's live price, not an average: an accepted
-residual** (owner, 2026-12-10). D26 calls this policy the guard's checks,
+residual** (owner, 2026-12-10; closed by section 6b once phase 2b is
+built, for pools that keep a history). D26 calls this policy the guard's checks,
 mirrored. The guard pairs its floor with a band against the pool's short
 average (D3), which is what stops a pushed pool. A quote "at the latest
 block" does not: whoever controls the engine can push the listed pool, ask
@@ -479,6 +517,153 @@ check for v3-style pools (with ADR-002 D10's slot count) is added in a later
 release, when such a pool is first listed: the first venues (Uniswap v4 on
 Robinhood Chain, Uniswap v2 and Aerodrome on Base) keep no usable history,
 so it would protect none of them.
+
+### 6b. The guard's trading checks, applied when signing (owner, 2026-12-23; ADR-002 D30; build phase 2b, not built)
+
+Section 6 is what pull requests 3 to 7 built. The owner's decision of
+2026-12-23 replaces its trading rules, and only those: the ways out, the
+approvals, the templates, the ledger's never-send-twice rules, the fee
+bounds and the wallet's creation stand as they are. The aim is that the
+trading wallet meets what the Safe will meet through the guard, so that
+the whole trading experience can be tested with this wallet. Why, and
+what the wallet still does not test, is ADR-002 D30.
+
+**The rule that replaces "the listed-token quote and the budget".** A
+swap that passed its template is checked as the guard checks it
+(ADR-001, "The guard"), in this order, and the first failure is the
+refusal:
+
+| Check | What the signer reads | Refusal |
+|---|---|---|
+| The wallet is not frozen | The freeze flag for the wallet and chain, in the ledger | `frozen` |
+| The token bought is listed, or the buy fits the allowance | Configuration; the allowance's rolling total | `allowance-exceeded` (today's `budget-exceeded`, renamed) |
+| The token given or received has a reference this trade can be priced by | Configuration: up to three references per token, each a pool with its kind and tier, as the registry holds them | `no-reference-for-pair` (today's refusal of a listed token against anything but its pool's other asset) |
+| The floor (D1) | The best live quote for this size across the token's deep references, at the latest block | `below-floor`: the minimum is under the quote less the floor's tolerance |
+| The band (D3) | The reference pool's time-weighted price over the tier's averaging period, from the pool's own oracle | `past-band`: the minimum is further from the average than the band allows, on the side that hurts |
+| The feed (D4) | The token's Chainlink feed where one is assigned, with its freshness and its agreement with the average | `past-feed`; a feed that is stale or disagrees is dropped, as in the guard |
+| A weak reference (D9): a pool with no history | The live quote for the trade's own size, the hook included | `below-floor`; no band applies; a buy counts against the weak-reference limit |
+| The new-token and weak-reference buy limits (D6) | Their rolling totals | `new-token-limit`, `weak-reference-limit` |
+| The loss lock (D5, D32) | The window's total of shortfalls and reservations, and the measured book | `loss-lock`: a buy whose worst case would take the total past the percentage; with the lock tripped, a buy, and a stablecoin-to-stablecoin swap that is not a protected conversion |
+| The protected conversion (D37) | Both stablecoins' feeds, their ages, the sequencer feed where the chain has one, the pool's average | `conversion-no-trusted-price`, `conversion-below-feed-rate`, `conversion-total` |
+| The deadline | The swap's own deadline in its calldata | `deadline-too-far`: more than the chain's limit ahead, two minutes by default |
+
+The names are the guard's revert reasons too: one vocabulary, kept in the
+scenario list below, so the app explains a refusal the same way whichever
+path made it.
+
+**Which check a pool gets is the guard's rule, not a choice made here.**
+A v3-style pool with enough history gets the band against its average. A
+pool with none, a Uniswap v4 pool or a v2-style one, is a weak reference:
+the live quote for the trade's own size, no band, and the weak-reference
+buy limit. On the first chains most listed pools are of the second kind,
+as they will be for the Safe.
+
+**The checks bear on the minimum in the calldata.** The router enforces
+the minimum, so what holds for the minimum holds for the result. The
+signer never sees the result when it signs; ADR-002 D30's table lists
+each place where that differs from the guard and what is done about it.
+In short:
+
+- **No fallback.** The guard swaps through the reference pool itself
+  when the route pays less than the floor. The signer refuses with
+  `below-floor`, and the engine routes through the reference pool. A
+  swap signed at a passing minimum that the route then misses reverts,
+  and the engine retries: gas is lost where the guard would have rescued
+  the trade.
+- **Signing time, not execution time.** The average and the feed are
+  read when signing. The deadline limit bounds how stale they can be at
+  inclusion. A fee increase is signed only if the same minimum still
+  passes against a fresh read.
+- **Worst case first, actual afterwards.** The loss lock and every limit
+  count a signed swap at once, at its worst case: the value given less
+  the value of the minimum, at reference prices, for the loss lock; the
+  value given, for the limits.
+
+**Pending and settled, in the ledger.** Each signed swap adds a
+reservation to the wallet's limits document, in the commit that claims
+its nonce: attempt, nonce, the value given, the worst-case shortfall,
+which limits it counts against, the token received and the time. A
+reservation is settled on the next trade of the wallet and when the
+account is read, by the receipts of every hash signed for the attempt
+(the lookups of section 5's credit, with their bounds):
+
+| What the chain shows | The reservation becomes |
+|---|---|
+| A hash of the attempt mined and successful | The actual shortfall: the value given less the value received, at the reference price of the signing; the received amount is the sum of the token's transfers to the wallet in that receipt. The limits keep the value given |
+| A hash of the attempt mined and reverted | Nothing: released from the loss lock and from every limit |
+| The nonce consumed, and no hash of the attempt has a receipt, on two reads a block apart | Nothing: released |
+| The received amount cannot be read (the native coin, which leaves no transfer log) | The worst case, kept |
+| Anything else, a failed read included | The worst case, kept; it ages out of the window after three days |
+
+So a pending transaction can make the signer refuse a buy the guard
+would have passed, never the reverse.
+
+**The measured book** is a stored total per wallet and chain. When a
+trade is checked and the total is over a day old, or on the owner's
+refresh from the app, the signer recounts the wallet's reserve assets
+and listed tokens at reference prices, a weak-reference token at its
+pool's live quote for the whole balance. A lower count replaces the
+total at once; a higher one only when the total is over a day old. A way
+out never touches the ledger, so a sweep lowers the book at the next
+recount.
+
+**The freeze** (D34). A flag per wallet and chain in the ledger. Set: no
+trade is signed, a protective one included, and every way out is still
+signed. The app sets it with one call. It is cleared only from the
+signer's own project by the owner, and the signer honours a clearing
+only once the configured unfreeze delay has passed since it was
+requested, three days by default. A transaction signed before the
+freeze can land until its deadline: the residual the owner accepts.
+
+**Change control is not mirrored.** The references, tiers, bands,
+limits and feeds are the signer's configuration, in the registry's
+shape and with its defaults, deployed by the owner. No key and no delay
+stand in for the Safe's ceremonies here.
+
+**Paper mode** (D38). `POST /v1/evaluate` runs this section's code path
+with two differences: every record it reads and writes is in a paper
+namespace of the ledger (paper nonce claims, paper reservations, paper
+limits, a paper book seeded from the paper account's balances), and the
+service stops before the KMS client. The paper namespace is keyed apart
+from the live one, so a live request cannot read it and a paper request
+cannot claim a live nonce or use live room. The paper executor reports
+each simulated outcome, which settles the paper reservation. The
+refusal a paper order shows is the refusal the live order would get.
+
+**One scenario list, two paths.** `scenarios/trading-checks.json`
+holds, for each case, the pool state, the trade and the expected
+answer: passes, or the refusal's name. The signer runs it on a fork in
+phase 2b. The guard runs the same file on a fork in phases 4 and 5. A
+case whose answers differ between the two says why, by the row of
+ADR-002 D30's table. The first cases:
+
+- *allowed:* a sale and a buy inside the band; a sale above the average
+  and a buy below it, whatever the gap; a sale of a weak-reference token
+  at its live quote; a buy that fits the room left under the loss lock;
+  a sale with the lock tripped; a sale of a token into ether with the
+  lock tripped; a protected conversion with the lock tripped; a buy of
+  an unlisted token under the allowance; every way out, with the wallet
+  frozen and with every limit used;
+- *must fail:* a minimum under the floor; a sale more than the band
+  under the average, and a buy more than the band over it; the same
+  against a fresh feed; a buy past the loss lock's room, and any buy
+  with the lock tripped; a second buy signed while the first is pending
+  that would only fit if the first were not counted; a stablecoin swap
+  with the lock tripped and a stale feed, a missing feed, a feed at
+  zero, a rate below the feeds' less the tolerance, or the conversion
+  total used; a buy past the new-token limit and past the weak-reference
+  limit; any trade with the wallet frozen; a fee increase after the
+  average moved past the minimum; a deadline past the limit;
+- *differs by path:* a route that pays less than the floor (the guard
+  falls back and the trade passes; the signer refuses `below-floor`); a
+  swap sent through a contract (the guard refuses; not applicable to
+  the wallet).
+
+**To verify when 2b is built:** that the signer's read of a v3-style
+pool's average and of each feed equals the guard adapter's read at the
+same fork block; the received amount read from a receipt for each
+router and pool kind the templates allow; what the extra reads cost a
+signature in time, against the engine's slice interval.
 
 ### 7. Router templates
 
@@ -657,6 +842,18 @@ read.
    browser-wrapped key (section 8); the break-glass script; the
    Pulumi program with the audit configuration and the alerts; the runbook
    (deploy, list a token, add a destination, freeze, break-glass).
+
+Added on 2026-12-23, each a pull request the owner reads:
+
+- **Approval replacement and attempt status** (ADR-002 D33): on top of
+  slice 2's review branch, before slice 3.
+- **2b. The guard's trading checks, the freeze flag and the paper
+  evaluation** (section 6b; ADR-002 D30, D34, D38): after slice 3, so
+  that the wallet can be created and used under the lighter policy
+  first. Its own pull requests: the references and the average's read;
+  the limits, the loss lock and the reservations; the conversion and
+  the feeds; the freeze; the paper namespace and `/v1/evaluate`; the
+  scenario list on a fork.
 
 ## Tests
 

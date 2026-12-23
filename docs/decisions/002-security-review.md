@@ -53,10 +53,13 @@ of the book, most of them within the hour and several with no delay at all:
   verification ran in the app that built the transaction**.
 
 Nothing was built, so each fix is a change to the specification. The
-decisions below are numbered D1 to D29; ADR-001's amended passages cite
+decisions below are numbered D1 to D39; ADR-001's amended passages cite
 them. D26 was added after the review. D27 to D29 are of 2026-12-15, when
 every control was weighed for what it costs the owner against what it
-protects. The value at risk that remains is the table in
+protects. D30 to D39 are of 2026-12-23, after the owner read the design
+and the first signer pull requests; where one of them changes an earlier
+decision, that decision says so. What is built and what is queued is in
+[`docs/roadmap.md`](../roadmap.md). The value at risk that remains is the table in
 [`docs/stories.md`](../stories.md) ("Value at risk"); the conditions under
 which a genuine trade is refused are in portfolio-tools'
 `docs/execution-stories.md`.
@@ -163,7 +166,10 @@ which a genuine trade is refused are in portfolio-tools'
 - **Residual.** Up to the band on each non-stable holding, once, to a thief
   with capital on the pool's scale and same-block ordering.
 - **Cost to the owner.** A sale waits when the price is more than the band
-  under the short average, for at most the averaging period. One trade's
+  under the short average. Once the price has stopped falling the wait is
+  at most the averaging period; it lasts longer while the price keeps
+  falling by more than the band inside each period, or while the order's
+  own slices push the pool (qualified 2026-12-23: D35). One trade's
   own price impact is capped at the band, so a larger dump is split.
 - The values above were starting defaults until a measurement in the
   quant-research repository confirmed them (owner, 2026-11-25); it ran on
@@ -263,9 +269,11 @@ which a genuine trade is refused are in portfolio-tools'
 - When the window's total passes the owner's percentage of the chain's
   **measured book**, only moves toward safety are allowed until the window
   rolls: anything into a stablecoin, a token into ETH.
-  Stablecoin-to-stablecoin swaps and buy-side range opens shut too
-  (accepted by the owner, 2026-11-26). Sales stay possible within the
-  band. A trip emits an event and raises an alert.
+  Buy-side range opens shut too (accepted by the owner, 2026-11-26).
+  Stablecoin-to-stablecoin swaps shut as well, unless Chainlink's prices
+  for both tokens say the swap is fair (changed 2026-12-23: D37). Sales
+  stay possible within the band. A trip emits an event and raises an
+  alert.
 - **The lock is not a latch.** Nothing has to be signed to lift it, unlike
   the pause. Each counted loss leaves the total three days after its
   trade, and buying comes back by itself as the total falls under the
@@ -336,8 +344,11 @@ which a genuine trade is refused are in portfolio-tools'
   a portfolio-wide percentage through cross-chain messaging (it would not
   be the full portfolio anyway, needs a shared loss count, and adds a
   bridge-like dependency to a safety limit; kept as a roadmap idea).
-- **Residual.** One lap per window (buy fairly, then sell with a push)
-  until the lock trips.
+- **Residual.** In one window: buys can cost up to the percentage, and
+  each holding can be sold once at up to its sale band; then no buy
+  passes until those losses are three days old. The full accounting,
+  and where it does not apply, is D32 (2026-12-23; this line read "one
+  lap per window").
 
 ### D6. New-token buy limit and weak-reference buy limit
 
@@ -361,7 +372,9 @@ which a genuine trade is refused are in portfolio-tools'
 - A token can have up to three references (accepted by the owner,
   2026-11-26). **Re-pointing adds a reference; it never replaces one.** Adding
   takes the home key and the one-hour registry timer, with the on-chain
-  checks at activation. Removing a reference takes two keys.
+  checks at activation. Removing a reference takes two keys; since
+  2026-12-23 the home key alone, through the whitelisting Delay, when
+  another strong reference remains (D36).
 - Depth is measured averaged over the same period as the price (a v3-style
   pool records time-weighted liquidity in the same oracle), not at the
   instant, since instant depth can be added for one transaction.
@@ -534,6 +547,10 @@ which a genuine trade is refused are in portfolio-tools'
 
 ### D16. One-key veto
 
+- **Changed on 2026-12-23 (D31):** on the main Delay the one-key skip is
+  replaced by a 30-day hold that one key invokes once, and two keys drop
+  entries at once. The skip below stays on the whitelisting Delay and
+  the agent Delay.
 - A **veto role** lets the vault key or the third key, alone and at once,
   skip queued entries on both Delays. The home key may also drop entries on
   the whitelisting queue, since that only narrows.
@@ -560,6 +577,8 @@ which a genuine trade is refused are in portfolio-tools'
 - The vault key and the third key may set the pause, per chain. *Why:* if
   an attacker leaves with the Ledger and the cloud account, both
   trader-role members are theirs and the owner had no immediate off switch.
+- Since 2026-12-23 the pause is a suspension per trading key, and
+  suspending both is the pause as it was (D34).
 
 ### D19. Bootstrap contract
 
@@ -711,6 +730,12 @@ which a genuine trade is refused are in portfolio-tools'
   design.
 
 ### D26. A trading wallet held by the signer (owner, 2026-11-25 and 2026-11-26, after the review)
+
+- **Changed on 2026-12-23 (D30):** the lighter policy described here is
+  superseded. The wallet meets the guard's trading checks, applied by
+  the signer. What this decision says about the key, the seed, the ways
+  out and the break-glass stands. The lighter policy is what pull
+  requests 3 to 7 built and stays in force until phase 2b replaces it.
 
 - The owner wants a wallet whose key the signer holds (portfolio-tools'
   `kms-eoa` account), built right after paper mode: send it a token, sell
@@ -974,6 +999,613 @@ which a genuine trade is refused are in portfolio-tools'
   the clearing. What it costs: after any pause, one set by mistake or by
   a compromised app included, the Safe cannot sell for three days. The
   owner keeps the wait.
+- **Since 2026-12-23** the freeze is per trading key and the exit is its
+  own action (D34), so a freeze of one key no longer stops every sale;
+  the wait is unchanged (owner: "the unfreeze delay remains as agreed").
+  The third key holds a clearing for 30 days, once, instead of vetoing
+  it (D31).
+
+### D30. The guard's trading checks apply to the trading wallet, through the signer (owner, 2026-12-23)
+
+- **Was** (D26). The trading wallet had a lighter policy of its own: a
+  listed token held to the signer's live quote less a tolerance, a
+  budget for buys of unlisted tokens, and nothing else. No band against
+  an average, no feed check, no loss lock, no buy limits, no pause.
+- **Decision.** A trade from the trading wallet meets the same trading
+  checks as a trade from the Safe through the guard, wherever a check
+  applies to a plain wallet: the floor, the band against the short
+  average, the feed check, the depth tiers and weak references, the loss
+  lock and its measured book, the new-token and weak-reference buy
+  limits, the allowance for tokens that are not listed, and the pause
+  (D34), with the same exceptions and the same refusals. The signer
+  applies them when it signs. The owner may revise this after testing.
+- **Why.** To test the whole trading experience, refusals and waits
+  included, with real funds in a small wallet, months before the Safe
+  path is built and audited. It is a test of trading, not a second
+  custody design: nothing on chain bounds this wallet (D26, unchanged),
+  and the signer's checks protect only against a compromised app, never
+  against a compromised signer.
+- **Kept from D26.** The ways out (a transfer to a listed destination, an
+  approval set to zero for a known spender, a cancel) are signed
+  whatever the checks, the lists, the limits and the pause say, without
+  the ledger and without the chain. No rule may strand what the wallet
+  holds. The owner's direct use of the key from their own cloud
+  identity, without the signer, is unchanged.
+- **Where the signer cannot do what the guard does.** The guard runs
+  inside the transaction and sees its result. The signer sees a
+  transaction before it is sent and never its result. Each difference
+  and what is done about it:
+
+  | The guard, in the transaction | The signer, when it signs | The gap, and its resolution |
+  |---|---|---|
+  | Enforces the caller's minimum on what the Safe received | Reads the minimum out of the router's calldata; the router enforces it | None in the bound. It holds only for the routers and swap shapes the signer's templates read (ADR-003, section 7) |
+  | The floor: quotes the reference pool and, when the route pays less, swaps through that pool itself (D1) | The minimum must be at least the best live quote across the token's deep references for this size, less the floor's tolerance; otherwise refused | No fallback inside the transaction. A refused route is routed again by the engine, through the reference pool. A signed swap that then misses its minimum reverts and is retried: a revert's gas where the guard would have rescued the trade. Documented limitation |
+  | The band against the short average, on the result (D3) | The same average, read from the same pool oracle over the signer's node; the minimum must be inside the band | Checked on the minimum, at signing time. The result is at least the minimum, so the bound holds against the average as it stood when signed. The average can move before inclusion: the swap's deadline is capped at two minutes by default (a parameter per chain), and a fee increase is checked against a fresh average |
+  | The feed check (D4) | The same rule, the feed read over the signer's node | The same timing gap, bounded the same way |
+  | The direct-sender rule (D2) | Not applicable: the wallet sends its own transaction, and the signer never signs a delegation | None. The rule exists because a contract can wrap a Safe's swap; nothing wraps a transaction the wallet itself sends |
+  | Counts the swap's actual shortfall toward the loss lock (D5) | Reserves the worst case when it signs: the value given less the value of the minimum, at reference prices. Replaces it with the actual shortfall once the receipt shows what was received | While a transaction is pending the lock counts more than the guard would, so it can refuse a buy the guard would have passed. A reverted or cancelled transaction releases its reservation. Where the received amount cannot be read from the receipt, the worst case stays |
+  | Refuses the buy that would take the window past the percentage | The same rule on the worst case at signing | Stricter than the guard by the difference between the minimum and the result |
+  | The measured book: a stored total, down on outflows, up on a refresh at most daily | A stored total per wallet and chain. The signer recounts the wallet's balances at reference prices: a lower count replaces the total at once, a higher one only when the total is over a day old | None that loosens. A way out lowers the book at the next recount, not at once, since a way out never touches the ledger |
+  | Buy limits and the allowance, debited in the transaction | Debited when signed, by the value given; credited back on a proven revert (D27's rule, for every limit) | A pending buy counts as spent |
+  | The pause, read in the transaction | A flag per wallet and chain in the ledger, read when signing | A transaction signed before the pause can still land until its deadline: the residual the owner accepts (D34) |
+  | Composes the rate through the pricing path, up to two hops | Prices a listed token against its reference pools' quote assets only | A listed token against anything else is refused; the app cuts that swap into two legs (D39) |
+
+- **Pending transactions.** Every limit counts a signed transaction from
+  the moment it is signed, at its worst case. So two slices in flight
+  cannot each use the same room.
+- **Settlement.** On the next trade of the wallet, and when the account
+  is read, the signer looks up the receipts of what is still open: every
+  hash signed at each nonce, as for the budget's credit (D27), with the
+  same bounds on the number of lookups and on the time they may take.
+  Mined and successful: the reservation becomes the actual shortfall,
+  from the transfers to the wallet in the receipt. Mined and reverted:
+  released. The nonce consumed by a transaction that is none of the
+  attempt's: released. Anything else stays reserved, and ages out of the
+  window like a counted loss.
+- **A token that is not listed** keeps D10's path: a buy under the
+  allowance (the budget of D26, now one of the limits), and the pool of
+  its first buy recorded as its reference for later sales.
+- **What is not mirrored: who can change what.** The Safe's lists and
+  limits change by keys and delays. The wallet's are the signer's
+  configuration, changed by the owner's deploy, with no delay and no
+  second key. The wallet tests trading, not the custody ceremonies.
+- **What standalone testing leaves untested.** The Safe, Roles and Delay
+  integration, the approver, the direct-sender rule, the fallback inside
+  the transaction, the outcome accounting, range orders, bridges, Kraken
+  and Hyperliquid. Those keep their fork and testnet tests in phases 3
+  to 9.
+- **One scenario list, two paths.** The allowed and must-fail scenarios
+  of the trading checks are written once, each with the rule that
+  answers it, and run against the signer on a fork (phase 2b) and
+  against the guard on a fork (phases 4 and 5). A scenario that differs
+  between the paths says so, with the row of the table above that
+  explains it.
+- **Built in phase 2b** (ADR-003 section 6, roadmap). Pull requests 3 to
+  7 hold the lighter policy as built; it stays in force until 2b
+  replaces it.
+- **Residual, added to the value-at-risk table.** Whoever controls the
+  signer, or the owner's cloud identity over the key, is bound by none
+  of this (D26, unchanged).
+
+### D31. One key holds the main queue for a month, once; it no longer skips (owner, 2026-12-23)
+
+- **Was** (D16). The vault key or the third key, alone, could skip
+  entries on both Delays, without limit. So one key could prevent any
+  two-key action for good, its own replacement included: a stolen away
+  key could never be removed by the other two.
+- **Decision.**
+  - **Replacing a key takes two keys and the delay, and one key cannot
+    prevent it for good.** The one-key skip on the main Delay is
+    removed.
+  - **One key can hold the main queue for 30 days, once.** The vault key
+    or the third key, alone, through the veto role, invokes the
+    **emergency hold** on a chain. For 2,592,000 seconds from that
+    block's time, nothing on that chain's main Delay executes.
+  - **Once means once per Safe and chain, not per key and not per
+    entry.** Invoking sets the **hold-used bit**. While it is set, no
+    key can invoke again: not the same key, not the other away key, not
+    a key added later, not after the queue was emptied and filled
+    again.
+  - **Only three keys clear the bit.** The hold's `clear` takes three
+    owner signatures, checked against the funded Safe's owners as they
+    are then. It also ends a running hold.
+  - **Two keys can drop entries on the main Delay at once.** The
+    fundless 2-of-3 Safe is the one member of a drop role scoped to the
+    Delay's skip. Dropping moves nothing.
+- **Why two keys drop.** D16's case was an owner coerced into two
+  signatures, the attacker gone with the Ledger. The owner then still
+  holds two keys. With the skip gone they would have to hold the queue
+  and wait for the entry to expire. Two keys dropping it at once is
+  the direct answer, and it gives nothing away: two keys can already
+  queue anything, and a drop only removes.
+- **Scope.** Held: everything that reaches the funded Safe through the
+  main Delay on that chain, which is every two-key action: a withdrawal,
+  a key replacement, a module change, a limit raised, a suspension or
+  the pause cleared, any registry change that widens. Not held: the
+  three keys signing directly; role calls (trading within the limits,
+  the narrowing calls, the pause, the allowance withdrawal, the Kraken
+  and Hyperliquid deposits within their allowances); the whitelisting
+  Delay and the agent Delay, whose one-key skip stays, since nothing on
+  those queues can replace a key.
+- **Entries already queued** stay queued. The hold drops nothing and
+  does not stop any clock: an entry's cooldown and its expiration run
+  during the hold.
+- **With the ordinary cooldown.** The two run side by side, they do not
+  add. An entry executes when the hold has ended and its own cooldown
+  has passed, whichever is later. So one key delays a two-key action by
+  at most 30 days beyond its cooldown. An entry that expires during the
+  hold is queued again; the app proposes that three days before the hold
+  ends, so it matures as the hold does.
+- **What one key can still do to obstruct, in total.** Hold the main
+  queue once for 30 days, pause the Safe (D18, D34), and skip home-key
+  additions on the other two queues. After 30 days and the cooldown the
+  other two keys replace it, and all of that ends. The owner then clears
+  the bit with three keys.
+- **The wait on clearing a freeze** (D29, kept) was justified by the
+  third key's veto of the clearing. That key now holds the clearing for
+  30 days, once, instead of refusing it for good.
+- **The accepted tradeoff.** Two compromised keys proceed after the
+  hold. Under D16 the third key could refuse them for as long as its
+  holder kept watch. Now it buys 30 days, in which the owner can act
+  with three keys if they still hold all three (a copied key is not a
+  lost one), move what the allowances and role calls permit, or get
+  help. After that, two keys are the Safe.
+- **Construction: one small contract, the hold.** Zodiac's Delay has no
+  hold (read in its source, 2026-12-23: the owner can skip, or change
+  the cooldown and the expiration; nothing else stops an entry). The
+  hold sits between the main Delay and the Safe: it is the module
+  enabled on the Safe, and the Delay's target. It forwards a call to the
+  Safe only from that one Delay, and only when no hold is running. A
+  held execution reverts, and the Delay's own revert leaves the entry in
+  place (`executeNextTx` advances the nonce and then requires the call
+  to succeed). `invoke` accepts only the Safe, which the veto role
+  reaches. `clear` checks three signatures through the Safe's own
+  `checkNSignatures`, over a hash that binds the hold's address, the
+  chain and a counter. No owner, no upgrade, no other function.
+  The Safe is born with the hold and the Delay behind it (D19).
+- **It is a module of the funded Safe,** so it joins the guard, the
+  registry, the approver and the bootstrap contract in the audit, and
+  the verifier page checks its code, its two addresses and that the
+  Delay's target is the hold.
+- **Not taken: the same from stock parts.** The veto role allowed to
+  raise the Delay's cooldown by 30 days, once, under a Roles allowance
+  that does not refill. No new contract. But the hold then ends only
+  when a queued entry restores the cooldown, entries queued in between
+  expire when it does, and the bit is the allowance, which two keys can
+  refill through the Delay. The owner asked for a bit only three keys
+  clear.
+- **What two keys can still do after the delay** is everything, the
+  hold's removal included: the main Delay is the Safe's full authority
+  by design. The bit stops one key from holding twice. It does not, and
+  cannot, bind two keys that have waited out the hold and the cooldown.
+- **To verify on a fork:** a held execution reverts and the entry
+  executes unchanged after the hold; a second `invoke` reverts, from
+  either away key, after a key replacement and after `clear` by fewer
+  than three; `clear` with three Ledger signatures; the drop role; the
+  bootstrap installing the hold at birth; no path to the Safe through
+  the hold from any caller but the Delay.
+
+### D32. What the loss lock is for, and what it bounds (owner, 2026-12-23)
+
+- **Its purpose.** To bound what someone holding a trading key can
+  extract through trades: by sandwiching the Safe's swaps, or by
+  executing them on purpose at bad prices against a pool they push. It
+  is a limit on execution, for an attacker. It is not a limit on the
+  owner's market risk.
+- **What it measures.** Each swap's shortfall against the reference
+  price: the value given less the value received, both at reference
+  prices, when positive. That is fees, price impact and whatever a
+  pushed pool took.
+- **What it does not measure.** A price that falls after a buy counts
+  nothing. A token that loses half its value counts nothing. The lock
+  sells nothing, and it never stops the owner selling. **No automatic
+  liquidation at a daily, weekly or monthly drawdown is part of this
+  design**; the owner has not selected one.
+- **The actual bound, in place of "one lap per window".** In any three
+  days, on tokens with a full reference:
+  1. Buys count their shortfall, up to the buy band each (5% deep, 15%
+     thin). A buy that would take the window's total past the
+     percentage reverts. So buys cost at most the percentage of the
+     measured book: 10% by default.
+  2. Sales are never refused by the lock. Each sale can lose up to its
+     sale band against the short average: 10% deep, 30% thin. A holding
+     can be sold once.
+  3. So the worst case in one window is the percentage, plus the sale
+     band on everything then sold: about 19% of the book at the
+     defaults on deep tokens (Measurements).
+  4. Sales count too. After them the total is past the percentage and
+     no buy passes until those losses are three days old. The same
+     again is then possible on what is left, window after window, for
+     as long as the key is neither suspended (D34) nor replaced.
+- **Where that bound does not hold, and what holds instead.**
+  - **The sale exception.** The lock never refuses a sale, at any
+    total, so that a crash exit is never blocked. The cost is item 2:
+    one sale band on each holding.
+  - **Weak-reference tokens.** Their swaps have no band and count no
+    shortfall, because the result is checked against the pool's live
+    quote for its own size (D9). The lock does not see a pushed
+    weak-reference pool. What bounds it: the weak-reference buy limit
+    per window on the way in, and on the way out the token inventory a
+    push down needs. They do count in the measured book, at the live
+    quote for the whole balance.
+  - **Thin tokens.** The same accounting with the fast bands: 15% and
+    30%.
+  - **Tokens that are not listed.** Outside the lock; bounded by the
+    allowance.
+  - **A reference that has died.** The check is against a stale price
+    until a live reference is added.
+- **Replaces** the words "one lap per window" in D5's residual, in
+  ADR-001's consequences and in the stories' value-at-risk table.
+
+### D33. A stuck slice has its fees raised at its nonce, every transaction of it; nothing is planned again before the chain has settled it (owner, 2026-12-23)
+
+- **The intended design, unchanged.** A slice that has not landed within
+  the retry interval has its fees raised at the same nonce, up to the
+  configured ceiling. The slices after it wait. A timeout alone never
+  gives the amount back to the plan for another attempt at a new nonce.
+- **The gap the owner found in the signer as built** (pull requests 3 to
+  7), confirmed in the code. After a Universal Router bundle was signed
+  (the token's approval to Permit2, Permit2's approval to the router,
+  the swap), a fee increase:
+  - for the token approval alone was refused `approval-not-for-its-swap`,
+    and for the Permit2 approval alone `not-a-wallet-transaction`: the
+    policy saw a lone approval and refused it before the ledger was
+    asked whether it knew this one;
+  - for the whole bundle was refused `bundle-nonce-already-claimed`: a
+    replacement was accepted for one intent only;
+  - for the swap alone worked.
+  So an approval that stuck could not be hurried, and its swap could not
+  land behind it.
+- **Decision, in the signer.**
+  - **An approval the signer validated with its swap is replaced on its
+    own.** The ledger records, with each approval of a bundle, the swap
+    it was validated with. A lone request at a nonce the ledger holds as
+    that approval, for the same attempt, with the same target, calldata,
+    value and gas, is its replacement: fees higher, under the ceiling,
+    and the swap's deadline still ahead. The trade policy is not asked,
+    since nothing is authorised that was not before.
+  - **A new approval on its own is still refused,** to any spender, with
+    the same rules as before. So is the held approval with another
+    spender or amount.
+  - **A bundle is replaced as a bundle.** Each transaction is the same
+    again or a valid replacement of its own record; all are rewritten
+    in one commit or none.
+  - **After the swap's deadline no fee increase is signed,** for the
+    swap or for its approvals. The way on is the cancel.
+  - **An attempt's status is read without a quote and without a
+    signature:** its nonce, what is signed there now, and the hash of
+    every transaction signed at that nonce for it. The list is complete
+    for trades: a signature is stored before it is returned. The ways
+    out recorded at the nonce are listed too, as far as they were
+    recorded.
+- **Decision, in the engine** (portfolio-tools ADR-014, "Never send
+  twice").
+  - **Written before sent.** The attempt and its nonce are stored before
+    the signer is asked, and the signed hashes before anything is
+    broadcast. After a restart or a lost response the engine reads the
+    attempt's status from the signer. It never signs a second attempt
+    for a slice that has one.
+  - **Fees go up from the lowest unlanded nonce of the bundle,** at each
+    retry interval, to the ceiling.
+  - **A slice is settled only by the chain.** Sold: one of its hashes
+    is mined and succeeded. Not sold: one is mined and reverted, or the
+    nonce is consumed and none of its hashes has a receipt. The original
+    and every replacement are looked up before anything is planned
+    again.
+  - **At the ceiling** the order pauses and keeps watching. The slice
+    stays unsettled and its nonce held. The owner waits, or cancels.
+  - **Past the deadline** the engine cancels each nonce of the bundle
+    that the chain has not consumed, lowest first.
+  - **A cancel is confirmed, not assumed:** the account's nonce has
+    passed it and no hash of the attempt has a receipt. If one has, the
+    slice landed after all and is booked as that.
+  - **The owner's "it did not go through" releases nothing by itself.**
+    While the nonce is open, a signed transaction can still land. The
+    answer makes the engine cancel at that nonce, and the amount returns
+    to the plan once the cancel is confirmed.
+- **Tested:** stuck approvals of both kinds, partial bundles, lost
+  responses, restart recovery, in the signer (with this decision) and in
+  the engine's on-chain sender (phase 2).
+
+### D34. Freezing a key and exiting are separate actions; protection is not cancelled (owner, 2026-12-23)
+
+- **Was** (D18, D29). One on-chain stop, the pause: the guard refused
+  every call but the range close, from every key. "Freeze the Safe" also
+  cancelled every open Hyperliquid order. The app's "stop my orders"
+  stopped every order of the engine.
+- **The conflict.** A freeze is meant to stop a key that may be in
+  someone else's hands. As built it also stopped the stops, the
+  take-profits and every exit, by every key, for three days.
+- **Decision: three controls.**
+  1. **Stop my orders** (the app, nothing on chain). The engine starts
+     and continues nothing that opens or adds. **Protective orders stay
+     live:** a stop, a take-profit, either leg of a later
+     one-cancels-the-other pair, anything that can only reduce a
+     position into a stablecoin or ETH. The owner may hold those too,
+     with a second confirmation; holding is not cancelling.
+  2. **Freeze** (on chain). **A suspension per trading key.** The
+     registry keeps a suspended flag for each key of the direct-sender
+     list. The guard refuses every call a suspended key sends. The
+     other key trades on. Any trader-role key, and either away key
+     through the pause role, sets a suspension, at once. Suspending
+     both keys is "freeze the Safe": the pause as it was, with the
+     three allowances set to zero. Clearing a suspension is two keys
+     through the Delay, three days, as clearing the pause was (D29,
+     unchanged).
+  3. **Exit** (a separate action). "Close positions into stablecoins"
+     is an order like any other: reduce-only sales of the chosen
+     positions, sliced within the band (D35), signed by a key that is
+     not suspended. It is never a side effect of a freeze.
+- **How software-triggered protection continues.** A stop on an
+  on-chain position is a rule the engine watches; when it fires the
+  engine sells, and a key signs.
+  - *The home key suspended* (the Ledger is lost or stolen): the app
+    key is untouched, so every stop and take-profit the engine holds
+    keeps running.
+  - *The app key suspended* (the app or its cloud is suspect): the
+    engine cannot sign, and should not: the software that would fire
+    the stop is the suspect. The app, if it still runs, shows a stop
+    that has fired and prepares the sale; the owner signs it with the
+    home key. Nothing is cancelled, and the orders resume when the
+    suspension clears.
+  - *Both suspended:* no key can swap. Software stops do not fire.
+    Orders resting on a venue go on (next point). An exit needs the
+    suspension cleared, or three keys. **This part of the conflict
+    stays, on purpose:** with both trading keys suspect there is no key
+    left to trust with a sale. It is the residual "a frozen Safe cannot
+    sell for the delay", now only for the full freeze.
+- **Orders already resting on a venue** need no signature to execute,
+  so no freeze stops them:
+  - a range order is liquidity in a pool; it fills by itself and stays
+    collectable, by any role key, suspended or not;
+  - a Hyperliquid trigger order rests on Hyperliquid. **A freeze no
+    longer cancels the reduce-only ones.** It cancels the orders that
+    could open or add, and leaves collateral in place while a position
+    is open, since pulling it would bring the liquidation price
+    closer. Closing the positions and returning all collateral is the
+    exit. This does not stop an agent key that is itself stolen: for
+    that the owner exits, or replaces the agent (D28).
+- **Previously authorised protection, and what an attacker made.**
+  - On chain the question does not arise for a suspended key: nothing
+    it sends passes, whatever order it claims to serve.
+  - In the engine, a freeze asks since when the key or the app is in
+    doubt (a day by default). A protective order armed or changed after
+    that time is held and shown for review, not cancelled; the older
+    ones run on. The order log is append-only, so the time of every
+    change is known.
+  - This is the app's own record. It does not help against a
+    compromised server, which is why the app key's suspension stops the
+    engine's sales altogether.
+- **The trading wallet** has one trading authority, the app through the
+  signer. Its freeze is the signer's pause for the wallet (D30): no
+  trade is signed, protective ones included; they are held, not
+  cancelled. The ways out are still signed, so the owner can always
+  sweep. Clearing is the owner's, from the signer's own project, and
+  takes the same three days.
+- **Residual, accepted by the owner.** Signatures made before a freeze:
+  a wallet transaction already signed can land until its deadline, and
+  an order a Hyperliquid agent already signed is on the book. On the
+  Safe path there are none: the guard reads the suspension when the
+  transaction runs.
+- **Considered and not taken, for the owner to reopen if the full
+  freeze's residual is too much:**
+  - *An exit role for the away keys.* Under a full freeze the vault key
+    or the third key could sell into stablecoins through the guard. It
+    would give a key that today can move nothing the sale band on every
+    holding.
+  - *Protection registered on chain.* The home key signs an entry per
+    position (token, amount, a stop and a take-profit price); a
+    suspended app key may still execute a sale under an entry made
+    before the freeze, when the reference price is past its trigger.
+    Automatic stops would survive an app-key freeze. It is new
+    contract code, and a compromised app key executing a stop that
+    really fired can take the band on it.
+
+### D35. The averaging periods stay; an exit that waits retries and resizes itself (owner, 2026-12-23)
+
+- **Kept.** The averaging periods (20 seconds on Base and Robinhood
+  Chain and 60 on Ethereum for deep pools, 10 and 30 for thin ones).
+  They were chosen short so that a real crash exit is rarely held up.
+- **No bypass.** No key, alone, can switch the band, the feed check or
+  the floor off for a sale. An exit goes through the price protection or
+  it waits.
+- **The claim "a sale waits for at most the averaging period" was too
+  strong.** It holds once the price has stopped falling: the average
+  catches up within one period. It does not hold while the price keeps
+  falling by more than the band inside each period, or while the order's
+  own slices keep pushing the pool: each slice's impact lowers the
+  price the next one meets, and the average takes a period to follow.
+  The documents now say so wherever they give the wait.
+- **Decision, in the engine** (portfolio-tools ADR-014).
+  - A sale that would be refused is not sent. It waits and is tried
+    again at every pass, as since 2026-12-15.
+  - **It is resized, not only retried.** When the whole slice would be
+    refused and a smaller one would pass, the engine sends the largest
+    that passes now and carries the rest forward. Always within the
+    order's own terms: its total, its price floor, its slippage bound
+    and its end time. The engine never loosens a term to get a sale
+    through.
+  - **The order shows its progress:** sold and left, the size that
+    passes now, the rule that holds the rest, and an estimated
+    completion from the rate of the last passes.
+  - **A stalled exit alerts.** No sale for five minutes on an order the
+    owner marked as an exit, or an estimate past the order's end time,
+    raises a push alert with the reason. The owner decides; the engine
+    goes on trying.
+
+### D36. One key removes a reference when another strong one remains (owner, 2026-12-23)
+
+- **Was** (D7). Removing a reference took two keys through the Delay,
+  always.
+- **Decision.** The home key alone removes a reference when a second
+  reference of the token, by itself, gives the protection the token has
+  today. Where it does not, removal stays two keys through the Delay.
+- **The condition, checked by the registry when the removal executes.**
+  After the removal the token still has a reference that:
+  - is a full reference: a pool with a price history, not a weak one
+    and not a sale-only one;
+  - is in the depth tier the token's protection rests on: if the token
+    has a deep reference today, the one that remains is deep, by depth
+    averaged over the period, measured then;
+  - comes from a listed factory and answers for a full averaging
+    period;
+  - has itself been active for at least the whitelisting cooldown
+    (three days by default).
+  And the token's band setting does not loosen by it. A removal that
+  would leave only weak or shallow references, or none, reverts on this
+  path.
+- **How one key does it: through the whitelisting Delay.** The home key
+  queues the removal; it executes after that Delay's cooldown, in sight
+  of the alerts, and either away key or the home key can skip it. The
+  registry accepts it from that queue only with the condition above
+  (D17's check of what the queue may carry, extended by this one
+  entry).
+- **Why not at once.** A reference added by one key can be thinned by
+  whoever funded it. A thief with the home key adds a pool of their own,
+  removes the honest one, thins theirs, and sells the holding against
+  dust: D7's attack. The condition is checked when the removal executes,
+  but nothing can check the remaining pool afterwards. So the removal
+  gets what a whitelisting gets: three days in sight and a one-key veto.
+- **Residual, added to the value-at-risk table.** The home key, after
+  two unvetoed delays that run together (the planted reference's three
+  days of age, and the removal's cooldown): the holding in that token.
+  It is in the class of the accepted whitelisting attack (ADR-001): one
+  key, days in sight, stopped by a skip or a suspension.
+
+### D37. Stablecoin conversions stay open under the loss lock, at Chainlink's prices (owner, 2026-12-23)
+
+- **Was** (D5). With the lock tripped, a swap of one stablecoin for
+  another was shut, like a buy. So an owner holding a stablecoin that
+  was losing its peg could not leave it for another while the lock was
+  tripped.
+- **Decision.** Under a tripped lock a swap from one listed stablecoin
+  to another passes when a trusted market price says it is fair.
+- **The price.** Chainlink's standard USD feed for each of the two
+  tokens. Each token is valued at its own feed: neither is assumed to
+  be worth one dollar. The swap must return at least
+  `amount in × price in ÷ price out`, less the **conversion tolerance**.
+  So a depegged stablecoin is sold at what the market really pays for
+  it, and a sound one cannot be given away for a depegged one at par.
+- **When a price is trusted.** All of:
+  - a feed is assigned to each of the two tokens in the registry;
+  - each answer is above zero and no older than that feed's heartbeat
+    plus ten minutes (stored per feed);
+  - on a chain with a sequencer-uptime feed, it reports the sequencer
+    up, and has for an hour;
+  - the rate the two feeds give agrees with the pair's reference pool,
+    by its own short average, within the agreement margin (3%, D4's).
+    The pool is asked only to contradict: it never sets the price.
+- **When it is not: the conversion is refused,** with its reason, as
+  before this decision. There is no fallback to the pool's price, to an
+  assumed dollar, or to the band alone. What is left then: a sale of
+  the stablecoin into ETH, which the lock never refuses and the band
+  checks; or waiting for the feed.
+- **The tolerance.** 1% on Ethereum and Base, 1.5% on Robinhood Chain,
+  a registry parameter per chain (lowered by one key, raised by two).
+  It has to cover the two feeds' own deviation thresholds, which add up
+  to 0.5% to 0.6% on Ethereum and Base and to 1.0% on Robinhood Chain,
+  plus the pool's fee and the trade's impact.
+- **The exception is itself bounded.** Each conversion made under a
+  tripped lock counts its shortfall against the feed-priced value in a
+  total of its own, over the same three days. When that total would
+  pass the tolerance times the measured book, conversions shut too. So
+  the whole book can be converted once at the worst price the tolerance
+  allows, and no more: the exception adds at most the tolerance, 1% to
+  1.5% of the book per window, to what D32 states.
+- **How it serves an exit from a depeg.** The feed follows the market
+  down, so the conversion goes through at the depegged price and counts
+  almost nothing. A thief converting back and forth pays the tolerance
+  each way out of that small total and is stopped when it is used.
+- **Verified 2026-12-23.** The feeds, their heartbeats and thresholds on
+  Chainlink's own address page (docs.chain.link, read that day), then
+  each proxy read on chain (description, eight decimals, a current
+  answer, and the gaps between its last six rounds):
+
+  | Chain | Feeds read | Heartbeat seen | Threshold published | Sequencer feed |
+  |---|---|---|---|---|
+  | Ethereum | USDC, USDT, DAI, USDS, PYUSD, USDG | 23 h (USDC, USDS), 24 h (USDT, PYUSD, USDG), 1 h (DAI) | 0.25% to 0.3% | none needed |
+  | Base | USDC, USDT, DAI, USDS | 24 h | 0.3% (USDS 0.5%) | yes, reporting up |
+  | Robinhood Chain | USDG, USDC, USDT | 24 h | 0.5% | **none published** |
+
+  The addresses are in ADR-001. The same page lists a proxy for each
+  stock token on Robinhood Chain, which closes that item of the
+  to-verify list for addresses.
+- **Robinhood Chain has no sequencer-uptime feed** (Chainlink's page of
+  those feeds lists other chains and not this one, read the same day).
+  A feed there can be a day old and still inside its heartbeat after an
+  outage. What covers it: the agreement with the pool's own average,
+  which a stale feed fails in a real depeg, and the total above. Stated
+  as a limitation of that chain.
+- **Hyperliquid's chain** has no guard and no loss lock, so nothing here
+  applies to it.
+- **To verify on a fork:** each feed's reads through the guard's
+  adapter; a stale feed, a zero answer, a sequencer reported down and
+  one back up for under an hour each refuse the conversion; a
+  conversion at the feeds' rate passes under a tripped lock; one below
+  the tolerance reverts; the total shuts conversions and reopens as it
+  ages.
+
+### D38. Paper mode runs the account's own checks (owner, 2026-12-23)
+
+- **Decision.** A paper order names the execution account it is meant
+  for, and is checked as that account's live order would be: the routes
+  that account can send, its lists, its limits and its budgets. A paper
+  fill uses up paper room in each limit, as a real one would use real
+  room. Paper mode reports the same routes and the same refusals as live
+  mode.
+- **A route the account could not send is a comparison, never a fill.**
+  The engine may show that a route outside the signer's templates would
+  have paid more. It does not count it.
+- **One implementation of the checks.** For the trading wallet the
+  signer evaluates a paper request with the code that checks a live
+  one, against a paper ledger, and answers "would sign" or the refusal.
+  It asks the key for nothing and returns no signature and no raw
+  transaction.
+- **Paper state is apart.** Paper nonces, paper budgets, paper loss
+  totals and the paper book live in their own records. No live request
+  reads them, and no paper request reads or moves a live one.
+- **What paper mode still cannot show:** how long inclusion takes and
+  what the fee market does; other traders reacting to the order, a
+  sandwich included; a revert between signing and inclusion; and
+  whether the venue would really have filled at the quoted block's
+  price a moment later.
+- **Built in two steps.** Route eligibility in phase 1, against the
+  trading wallet's templates. The policy and the paper ledger in phase
+  2b, with the checks of D30. For a Safe account, paper mode simulates
+  the role call with the paper totals applied (phase 6).
+
+### D39. One swap, two legs (owner, 2026-12-23)
+
+- **Kept as recorded for a public release** (ADR-003 section 6;
+  portfolio-tools roadmap). The signer prices a listed token against its
+  reference pools' quote assets only, so a swap of a listed token for
+  another token is two transactions for the trading wallet.
+- **Decision: it is one swap for the user.** The app builds both legs,
+  through the listed pool's quote asset. The user does not assemble
+  transactions.
+  - **Before confirming** the app shows both legs, the total fees (both
+    pools' fees and both transactions' gas) and the minimum final
+    proceeds: the least of the second token the swap can end with, given
+    the first leg's own minimum.
+  - **The second leg is built on what the first one actually paid,**
+    read from its receipt.
+  - **A first leg that lands and a second that fails** leaves the order
+    holding the quote asset, a stablecoin or ETH, never something
+    obscure. The engine tries the second leg again within the swap's
+    terms, as it retries any slice. If it cannot finish within them,
+    the swap stops in a state of its own, "first leg done", showing what
+    is held, and the owner chooses: try again, accept a lower minimum,
+    or stop there and keep the quote asset. The engine does not swap
+    back by itself: that would pay the fees a second time, at a price
+    nobody agreed to.
+  - Each leg meets the checks of D30 on its own. A second leg that buys
+    an unlisted token uses the allowance; refused for it, the swap stops
+    the same way.
+- **Not atomic, and said so** in the app: between the legs the price of
+  the second token can move.
+- **The Safe does not need it:** the guard composes the rate through the
+  pricing path and checks one transaction. The two legs are for wallet
+  accounts.
 
 ## Measurements
 
@@ -1160,14 +1792,34 @@ and sells would have tripped it.
   Too much friction for the owner at this pace.
 - **A portfolio-wide percentage through cross-chain messaging** (D5).
 - **A second recipient for alerts as a requirement.** It is optional.
+- **Automatic liquidation at a drawdown threshold** (daily, weekly or
+  monthly). Not selected by the owner (D32). The loss lock is not one.
+- **A unilateral bypass of the price protection for an exit** (D35).
+- **An exit role for the away keys under a full freeze; protection
+  registered on chain** (D34). Left for the owner to reopen.
+- **The emergency hold from stock parts, as a Roles allowance on the
+  Delay's cooldown** (D31).
+- **Reference removal by one key at once** (D36).
 
 ## Accepted residuals
 
 - The rows of the value-at-risk table in [`docs/stories.md`](../stories.md).
 - The two dev-deploy risks recorded in D22.
 - A pause that does not reach Hyperliquid.
-- A paused Safe cannot sell for the delay (weighed again and kept,
-  2026-12-15: D29).
+- A Safe with both trading keys suspended cannot sell for the delay
+  (weighed again and kept, 2026-12-15: D29; narrowed to the full freeze,
+  2026-12-23: D34).
+- Two compromised keys proceed after the one 30-day hold and the
+  cooldown (D31).
+- Signatures made before a freeze: a trading-wallet transaction can land
+  until its deadline, a Hyperliquid order already signed is on the book
+  (D34).
+- The trading wallet's checks run when the signer signs, not when the
+  transaction executes; the rows of D30's table.
+- A reference removed by the home key after an unvetoed delay, with the
+  remaining one thinned afterwards (D36).
+- Robinhood Chain has no sequencer-uptime feed, so a feed there can be
+  stale inside its heartbeat after an outage (D37).
 - A home-key holder's own Hyperliquid agent, after an unvetoed delay
   (D28).
 - A reorganisation after a reverted buy of the trading wallet was
@@ -1193,8 +1845,17 @@ and sells would have tripped it.
 - The bootstrap construction.
 - CoreWriter asset ids and the action check; whether a Ledger will sign an
   arbitrary delegation.
-- The Chainlink feed addresses, update rules and sequencer feed on
-  Robinhood Chain.
+- The Chainlink feeds on Robinhood Chain. Done for addresses,
+  heartbeats and thresholds on 2026-12-23 (D37): the proxies are
+  published and answer on chain; no sequencer-uptime feed is published
+  for the chain. Still to run on a fork: the guard's adapter reading
+  each feed, for the stock tokens as for the stablecoins.
+- The emergency hold (D31), the suspension per key (D34), reference
+  removal through the whitelisting Delay (D36) and the stablecoin
+  conversion under a tripped lock (D37): each decision lists its fork
+  tests.
+- The signer's reads of a pool's short average and of a feed over its
+  node, against the guard's own reads on the same fork block (D30).
 - A v3-style pool's history (D10): `observe` on a one-slot pool answers
   in a quiet pool and reverts after a write inside the period, on Uniswap
   v3 and on each fork used as a reference (Aerodrome Slipstream, Aero,
