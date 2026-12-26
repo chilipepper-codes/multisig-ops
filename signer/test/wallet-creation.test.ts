@@ -5,7 +5,8 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { parseTransaction, recoverTransactionAddress, type Hex } from "viem";
 import { importRecordId, WALLET_IMPORTS } from "../src/creation/import-record.js";
-import { ANVIL_ADDRESS_2, ANVIL_KEY_1 } from "./support/anvil.js";
+import { IMPORT_JOB_MARGIN_MS } from "../src/creation/wallet-creation.js";
+import { ANVIL_ADDRESS_1, ANVIL_ADDRESS_2, ANVIL_KEY_1 } from "./support/anvil.js";
 import { created, creationHarness, wrapped, type CreationHarness } from "./support/creation-harness.js";
 import { CREATION_PERMISSIONS, CRYPTO_KEY, FakeKms, makeWrappingKeys, SIGNING_PERMISSIONS, THREE_DAYS_MS } from "./support/fake-kms.js";
 import { call, listen } from "./support/http-client.js";
@@ -73,7 +74,7 @@ describe("creating a wallet", () => {
     expect((await read()).creation).toEqual({
       state: "imported",
       importJob: null,
-      keyVersion: { name: VERSION_1, kmsState: "ENABLED", address: ANVIL_ADDRESS_2, failureReason: null },
+      keyVersion: { name: VERSION_1, kmsState: "ENABLED", address: ANVIL_ADDRESS_2, failureReason: null, importedByThisSigner: true },
     });
 
     // The owner pins the two values, and takes the creation's permissions away.
@@ -151,12 +152,39 @@ describe("the import job", () => {
     const h = await withActiveJob();
     const key = await wrapped(h);
     h.kms.lagsOnExpiry = true;
-    h.advance(THREE_DAYS_MS - 1);
-    expect(await state(h)).toBe("import-job-active");
-    h.advance(1);
+    h.advance(THREE_DAYS_MS);
     expect(await state(h)).toBe("no-import-job");
     expect(await h.creation.importKey(key)).toMatchObject({ rule: "import-job-not-active" });
     expect(h.kms.imports).toBe(0);
+  });
+
+  it("is no longer handed out within an hour of its expiry, and a key already wrapped to it still imports until then", async () => {
+    const h = await withActiveJob();
+    const key = await wrapped(h);
+    h.advance(THREE_DAYS_MS - IMPORT_JOB_MARGIN_MS - 1);
+    expect(await state(h)).toBe("import-job-active");
+    h.advance(1);
+    expect(await state(h)).toBe("no-import-job");
+    h.advance(IMPORT_JOB_MARGIN_MS - 1); // a millisecond before the job expires
+    expect(created(await h.creation.importKey(key)).state).toBe("import-pending");
+    expect(h.kms.imports).toBe(1);
+  });
+
+  it("the import uses the job last handed out: once the next one is made, a key wrapped to the old one fails and is tried again", async () => {
+    const h = await withActiveJob();
+    const toOldJob = await wrapped(h);
+    h.advance(THREE_DAYS_MS - IMPORT_JOB_MARGIN_MS);
+    expect(created(await h.creation.importJob()).state).toBe("import-job-pending");
+    expect(h.kms.jobs.size).toBe(2);
+    // The old job is still active, and is not the one the app holds now.
+    expect(await h.creation.importKey(toOldJob)).toMatchObject({ rule: "import-job-not-active" });
+    h.kms.settle();
+    await h.creation.importKey(toOldJob);
+    h.kms.settle();
+    expect(await state(h)).toBe("import-failed");
+    expect(created(await h.creation.importKey(await wrapped(h))).state).toBe("import-pending");
+    h.kms.settle();
+    expect(await state(h)).toBe("imported");
   });
 
   it("is one job when two requests ask at once", async () => {
@@ -254,6 +282,14 @@ describe("never import twice", () => {
       expect(await state(h)).toBe({ ENABLED: "imported", PENDING_IMPORT: "import-pending" }[kmsState] ?? "key-version-not-usable");
     },
   );
+
+  it("a version this signer did not import is shown as such, with its address", async () => {
+    const h = await withActiveJob();
+    h.kms.versions.push({ state: "ENABLED", key: ANVIL_KEY_1, failure: undefined });
+    expect(await h.creation.view()).toMatchObject({
+      creation: { state: "imported", keyVersion: { name: VERSION_1, address: ANVIL_ADDRESS_1, importedByThisSigner: false } },
+    });
+  });
 
   it("an import whose outcome could not be recorded is still answered, and never repeated", async () => {
     const h = await withActiveJob();

@@ -842,13 +842,21 @@ read:
   claim's import job has expired, three days later, would also be safe;
   it is not built, since a new key is quicker.)
 - **Import jobs** are named after the crypto key and numbered; the usable
-  one is the first that has not expired, so two requests at once make one
-  job and nothing about jobs is recorded.
+  one is the newest while it lasts, so two requests at once make one job
+  and nothing about jobs is recorded. A job within an hour of its expiry
+  is no longer handed out, since the owner still has the seed's screen to
+  go through; a key already wrapped to it imports until it expires.
 - **The wrapping** is one file with no dependency
   (`signer/src/creation/wrap-private-key.ts`: the PKCS #8 encoding by
-  hand, then RSA-OAEP with SHA-256 through WebCrypto). The service never
+  hand, then RSA-OAEP with SHA-256 through WebCrypto). It takes the
+  private key alone and derives the public key the encoding carries, so
+  no caller can pass one that belongs to another key. The service never
   calls it; the app is to use that same file, and the tests import a key
   wrapped by it into a fake KMS that holds a real RSA key and unwraps.
+- **The account's read says whether this signer made the import**
+  (`importedByThisSigner`, from its ledger): a version that was in the
+  crypto key before, or was made outside the service, is shown as such,
+  so the owner has more than the address to go by.
 - **Permissions.** The service account needs, only while a wallet is
   being created: `cloudkms.cryptoKeyVersions.create`,
   `cloudkms.cryptoKeys.get` and `cloudkms.cryptoKeyVersions.list` on the

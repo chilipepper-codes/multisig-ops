@@ -32,6 +32,12 @@ import { decodeImportRecord, encodeImportRecord, importRecordId, WALLET_IMPORTS,
 /** Import jobs per crypto key, each good for three days: two months of tries. */
 export const MAX_IMPORT_JOBS = 20;
 
+/**
+ * A job this close to its expiry is not handed out any more: the owner still
+ * has the seed's screen to go through before the browser wraps to it.
+ */
+export const IMPORT_JOB_MARGIN_MS = 60 * 60 * 1000;
+
 export type CreationState =
   | "no-import-job" // none yet, or the last one expired
   | "import-job-pending"
@@ -57,6 +63,12 @@ export interface CreationView {
     /** Derived from the version's public key once it is enabled: what the owner compares, then pins as `address`. */
     readonly address: Address | null;
     readonly failureReason: string | null;
+    /**
+     * Whether this signer's own import made the version, by its ledger. False
+     * for one that was in the crypto key before, or was made outside this
+     * service: the owner then has more than the address to go by.
+     */
+    readonly importedByThisSigner: boolean;
   } | null;
 }
 
@@ -107,7 +119,7 @@ export class WalletCreation {
       if (stands.at === "made") return refuse("import-already-made");
       if (stands.at === "unknown") return refuse("import-outcome-unknown");
       if (!(await this.parts.kms.isKeyForImport())) return refuse("crypto-key-not-for-import");
-      const found = await this.findImportJob();
+      const found = await this.findImportJob(IMPORT_JOB_MARGIN_MS);
       if (found.job !== undefined) return this.creationView(stands, found.job);
       if (found.nextId === undefined) return refuse("import-jobs-used-up");
       const created = await this.parts.kms.createImportJob(found.nextId);
@@ -129,7 +141,9 @@ export class WalletCreation {
       if (stands.at === "made" || (stands.at === "failed" && sameRequest)) return this.creationView(stands);
 
       if (!(await this.parts.kms.isKeyForImport())) return refuse("crypto-key-not-for-import");
-      const { job } = await this.findImportJob();
+      // No margin here: a key wrapped to a job that was handed out in time is
+      // imported as long as the job lasts.
+      const { job } = await this.findImportJob(0);
       if (job?.state !== "ACTIVE") return refuse("import-job-not-active");
 
       const claim: ImportRecord = {
@@ -179,23 +193,27 @@ export class WalletCreation {
   }
 
   /**
-   * The account's jobs are named {crypto key}-import-{1, 2, …}: the usable one
-   * is the first that has not expired, and the next is made only once it has.
-   * So no record of them is needed, and two requests at once make one job.
+   * The account's jobs are named {crypto key}-import-{1, 2, …}, and the usable
+   * one is the newest, while it lasts: the next is made only once the newest
+   * has expired, or is within `margin` of it. So no record of them is needed,
+   * two requests at once make one job, and the import uses the job the app was
+   * last handed.
    */
-  private async findImportJob(): Promise<{ job: ImportJob | undefined; nextId: string | undefined }> {
+  private async findImportJob(margin: number): Promise<{ job: ImportJob | undefined; nextId: string | undefined }> {
     const cryptoKeyId = this.parts.account.kmsCryptoKey.split("/").at(-1) as string;
-    for (let n = 1; n <= MAX_IMPORT_JOBS; n += 1) {
+    let newest: ImportJob | undefined;
+    let nextId: string | undefined;
+    for (let n = 1; n <= MAX_IMPORT_JOBS && nextId === undefined; n += 1) {
       const id = `${cryptoKeyId}-import-${n}`;
       const job = await this.parts.kms.importJob(id);
-      if (job === undefined) return { job: undefined, nextId: id };
-      if (!this.hasExpired(job)) return { job, nextId: undefined };
+      if (job === undefined) nextId = id;
+      else newest = job;
     }
-    return { job: undefined, nextId: undefined };
+    return newest !== undefined && !this.hasExpired(newest, margin) ? { job: newest, nextId: undefined } : { job: undefined, nextId };
   }
 
-  private hasExpired(job: ImportJob): boolean {
-    return job.state === "EXPIRED" || (job.expireTime !== undefined && Date.parse(job.expireTime) <= this.parts.now().getTime());
+  private hasExpired(job: ImportJob, margin: number): boolean {
+    return job.state === "EXPIRED" || (job.expireTime !== undefined && Date.parse(job.expireTime) - margin <= this.parts.now().getTime());
   }
 
   private async creationView(stands: Import, knownJob?: ImportJob): Promise<CreationView> {
@@ -206,11 +224,11 @@ export class WalletCreation {
       return {
         state: enabled ? "imported" : state === "PENDING_IMPORT" ? "import-pending" : "key-version-not-usable",
         importJob: null,
-        keyVersion: { name, kmsState: state, address, failureReason: null },
+        keyVersion: { name, kmsState: state, address, failureReason: null, importedByThisSigner: stands.byThisSigner },
       };
     }
     if (stands.at === "unknown") return { state: "import-outcome-unknown", importJob: null, keyVersion: null };
-    const job = knownJob ?? (await this.findImportJob()).job;
+    const job = knownJob ?? (await this.findImportJob(IMPORT_JOB_MARGIN_MS)).job;
     const importJob =
       job === undefined
         ? null
@@ -224,7 +242,7 @@ export class WalletCreation {
       return {
         state: "import-failed",
         importJob,
-        keyVersion: { name, kmsState: state, address: null, failureReason: importFailureReason ?? null },
+        keyVersion: { name, kmsState: state, address: null, failureReason: importFailureReason ?? null, importedByThisSigner: true },
       };
     }
     return { state: importJob === null ? "no-import-job" : `import-job-${importJob.state}`, importJob, keyVersion: null };

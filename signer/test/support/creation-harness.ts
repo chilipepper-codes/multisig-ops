@@ -3,7 +3,6 @@
 
 import type { Server } from "node:http";
 import { hexToBytes, type Hex } from "viem";
-import { privateKeyToAccount } from "viem/accounts";
 import { parseConfig } from "../../src/config.js";
 import type { WalletCreation, CreationView } from "../../src/creation/wallet-creation.js";
 import { wrapPrivateKey } from "../../src/creation/wrap-private-key.js";
@@ -84,5 +83,5 @@ export function created(result: CreationView | Refusal): CreationView {
 export async function wrapped(h: CreationHarness, privateKey: Hex = ANVIL_KEY_2): Promise<Uint8Array> {
   const pem = created(await h.creation.importJob()).importJob?.publicKeyPem;
   if (typeof pem !== "string") throw new Error("no active import job");
-  return Buffer.from(await wrapPrivateKey(hexToBytes(privateKey), hexToBytes(privateKeyToAccount(privateKey).publicKey), pem), "base64");
+  return Buffer.from(await wrapPrivateKey(hexToBytes(privateKey), pem), "base64");
 }

@@ -451,15 +451,19 @@ most 50 characters. It may not be the key of another account.
 2. The app calls `POST …/import-job` until `state` is `import-job-active`.
    The answer then carries the job's public key and expiry. The first call
    creates the job; the others return it. Google's guide says that a job can
-   take a few minutes to become active, and it expires after three days; a
-   call after that creates the next one.
+   take a few minutes to become active, and it expires after three days. A
+   call within an hour of that expiry, or after it, creates the next one:
+   the owner still has the seed's screen to go through.
 3. The browser makes the seed, shows it, has some of its words repeated,
-   and wraps the key with `wrapPrivateKey`.
+   and wraps the key with `wrapPrivateKey(privateKey, the job's public
+   key)`. It derives the public key the encoding carries from the private
+   key itself.
 4. The app calls `POST …/import` with `{ "wrappedKey": base64 }`, and
-   nothing else: the signer knows the job.
+   nothing else: the signer uses the job it last handed out. A key wrapped
+   to that job imports until the job expires.
 5. The app reads `GET /v1/accounts/{account}` until `state` is `imported`.
-   `keyVersion` then holds the version's full `name` and the `address`
-   derived from its public key.
+   `keyVersion` then holds the version's full `name`, the `address`
+   derived from its public key, and `importedByThisSigner`.
 6. **The owner compares that address with the one the seed gives in an
    ordinary wallet**, replaces `kmsCryptoKey` with `address` and
    `kmsKeyVersion` in the configuration, takes the creation's permissions
@@ -474,7 +478,7 @@ nothing can take the derived one for a deposit address.
 |---|---|
 | `no-import-job` | None yet, or the last one expired |
 | `import-job-pending`, `import-job-active` | `importJob` holds its state, public key (PEM, once active) and expiry |
-| `import-pending`, `imported` | `keyVersion` holds the version, and its address once imported |
+| `import-pending`, `imported` | `keyVersion` holds the version, its address once imported, and `importedByThisSigner`: false for a version that was in the crypto key before or was made outside this service |
 | `import-failed` | KMS made the version and could not import into it; `failureReason` is KMS's own. It can be tried again |
 | `import-outcome-unknown` | An import was started and KMS shows nothing for it. See below |
 | `key-version-not-usable` | The version is disabled, destroyed, or in a state this signer does not know. The owner looks at it |
