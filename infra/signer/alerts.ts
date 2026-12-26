@@ -1,4 +1,5 @@
-// The alerts of ADR-003 section 11, one policy each. Every filter reads Cloud
+// The alerts of ADR-003 section 11, one policy each, and one more on the
+// alerts and logs themselves. Every filter reads Cloud
 // Audit Logs; the method names are those of Google's audit logging pages for
 // each service (README.md, "Sources"). What each alert means and what to do
 // when it fires is in docs/runbook.md.
@@ -78,6 +79,21 @@ export const ALERTS: readonly Alert[] = [
         '(protoPayload.serviceName="iam.googleapis.com" AND log_id("cloudaudit.googleapis.com/activity"))',
         '(protoPayload.serviceName="serviceusage.googleapis.com" AND protoPayload.methodName:"EnableService")',
       ].join("\nOR "),
+  },
+  {
+    // Not in section 11's list as first written: whoever can switch an alert
+    // off, drop its channel or keep entries out of the log silences the five
+    // above. Every change Monitoring or Logging records as Admin Activity
+    // (alert policies, channels, sinks, exclusions, log buckets) raises this
+    // one. Deleting this very alert may not be delivered: the monthly check
+    // of docs/runbook.md stays.
+    name: "alerting-or-logging-change",
+    title: "Signer: the alerts or the logs were changed",
+    filter: () =>
+      lines(
+        'protoPayload.serviceName=("monitoring.googleapis.com" OR "logging.googleapis.com")',
+        'log_id("cloudaudit.googleapis.com/activity")',
+      ),
   },
   {
     name: "new-revision",

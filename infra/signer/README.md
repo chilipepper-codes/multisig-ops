@@ -14,7 +14,7 @@ change before it merges.
 | `key.ts` | The key ring `signer`; each wallet key (HSM, `EC_SIGN_SECP256K1_SHA256`, import-only, no first version); who may use them |
 | `ledger.ts` | The Firestore database `(default)` and the signer's access to it |
 | `service.ts` | The image registry; the secrets for the node endpoints, empty; the Cloud Run service and its one invoker |
-| `alerts.ts` | The two notification channels and the five alerts of section 11 |
+| `alerts.ts` | The two notification channels, the five alerts of section 11, and a sixth on any change to the alerts, their channels or the logs |
 | `config.ts` | The configuration, read strictly |
 | `index.ts` | Puts these together, with the service account `signer` |
 

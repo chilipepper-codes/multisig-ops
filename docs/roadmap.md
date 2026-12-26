@@ -171,9 +171,14 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
      imports the key the browser wrapped, never twice, and reports the
      address, which the owner checks against the seed and pins with a
      deploy. Not yet run against the real KMS.
-   - **Next:** the deployment side (the image, the Pulumi program with
-     its alerts, break-glass, the runbook); the templates left for later
-     in `signer/README.md`.
+   - **In review: the deployment side** (ADR-003 sections 10 and 11, "As
+     built"): the image, the Pulumi program for the live project with
+     its grants, audit logs and six alerts, the break-glass script, and
+     the owner's runbook (`docs/runbook.md`). Not yet applied to a real
+     project.
+   - **Next:** the test instance in dev and the engine's side
+     (portfolio-tools); the templates left for later in
+     `signer/README.md`.
 
 2b. **The guard's trading checks on the trading wallet** (owner,
    2026-12-23; ADR-002 D30, D34, D37, D38; ADR-003 section 6b). **Not

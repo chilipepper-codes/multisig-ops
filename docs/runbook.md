@@ -243,6 +243,7 @@ five minutes, and Google stops at 20 a day for each.
 | The ledger written | In the console, Firestore: create a document in a collection `alert-test`, then delete it |
 | New key version or import job | Comes with [Create the wallet](#create-the-wallet) |
 | New revision | Comes with [Deploy](#deploy) |
+| The alerts or the logs changed | Comes with the first deploy, which creates the alerts, and with the SMS channel's verification. Later: `gcloud logging sinks create alert-test "storage.googleapis.com/${PULUMI_BACKEND_URL#gs://}" --log-filter='severity>=EMERGENCY'`, then `gcloud logging sinks delete alert-test` |
 | A signature by another identity | Comes with the [Break-glass](#break-glass) rehearsal |
 
 Expected for each: an SMS and an e-mail within minutes. If one does not come,
@@ -299,7 +300,10 @@ The signer can import a key only between steps 1 and 7.
 
 5. **Check the address yourself.** Put the seed in an ordinary wallet, on a
    device you trust with it, and compare every character of its first address
-   with the one the app shows. If they differ, stop: do not fund it. Remove the
+   with the one the app shows. If they differ, stop: do not fund it. The
+   signer's read of the account must also say `importedByThisSigner: true`; if
+   it says `false`, the version was not made by this creation: stop and find
+   out who made it. Remove the
    seed from that wallet afterwards. The seed on paper is the last way out.
 6. **Pin the key.** In `config/live.json`, replace `kmsCryptoKey` with
 
@@ -518,7 +522,7 @@ and 6. Otherwise it needs the grant for as long as you use it.
 
 **The rehearsal**, twice before the wallet is funded:
 
-- **On the test key**, on a testnet, in the dev project. The five alerts are in
+- **On the test key**, on a testnet, in the dev project. The alerts are in
   the live project only, so none comes: this one is for the commands.
 - **On the live wallet**, with a small amount, to a destination of yours. The
   alert comes.
@@ -544,13 +548,15 @@ gcloud logging read 'logName:"cloudaudit.googleapis.com" AND (protoPayload.metho
 | `ledger-write-by-another-identity` | The ledger was changed from outside: the budget can be reset, or a nonce's record removed. Nothing you do by procedure raises it, except its test | Freeze. The ledger cannot be trusted. Compare what it holds with the chain before you undo |
 | `new-key-version-or-import-job` | Key material is being added. Expected only while a wallet is created | Freeze. Look at the versions. The signer signs only with the version its configuration pins, so a new one alone moves nothing: it shows that someone is inside |
 | `permission-change` | A grant, a service account, a role, or a new API. Expected in a deploy that changes grants, and in the steps above | Undo the grant, then freeze. Compare `gcloud projects get-iam-policy "$PROJECT"` with the first deploy's step 9 |
+| `alerting-or-logging-change` | An alert, a channel, a log sink, an exclusion or a log bucket was created, changed or removed: someone may be silencing the others. Expected in a deploy that changes `alerts.ts`, and when a channel is verified | Freeze. Then `cd infra/signer && pulumi preview --refresh` shows what differs from the program; `pulumi up --refresh` puts it back |
 | `new-revision` | Something was deployed on Cloud Run: it can sign anything. Expected in each deploy | Freeze with A and B. Then compare the image: `gcloud run revisions list --service=signer --region="$REGION"` and the digest in `Pulumi.live.yaml` |
 
 After any that was not you: sign out every session of the Google account, change
 its password, check its security keys, and only then undo the freeze.
 
-**What raises no alert**, so look once a month, and after any doubt: an alert,
-a channel or a log filter changed or removed.
+**Look once a month all the same, and after any doubt**: the removal of the
+`alerting-or-logging-change` alert itself may not be delivered, and a change
+that Google does not record as Admin Activity raises nothing.
 
 ```sh
 gcloud logging read 'logName:"cloudaudit.googleapis.com" AND (protoPayload.serviceName="monitoring.googleapis.com" OR protoPayload.serviceName="logging.googleapis.com")' --freshness=31d

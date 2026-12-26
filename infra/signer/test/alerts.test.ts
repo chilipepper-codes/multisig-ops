@@ -29,12 +29,14 @@ protoPayload.methodName=~"(CreateImportJob|CreateCryptoKey|CreateCryptoKeyVersio
 OR protoPayload.methodName:"setIamPermissions"
 OR (protoPayload.serviceName="iam.googleapis.com" AND log_id("cloudaudit.googleapis.com/activity"))
 OR (protoPayload.serviceName="serviceusage.googleapis.com" AND protoPayload.methodName:"EnableService")`,
+  "alerting-or-logging-change": `protoPayload.serviceName=("monitoring.googleapis.com" OR "logging.googleapis.com")
+log_id("cloudaudit.googleapis.com/activity")`,
   "new-revision": `protoPayload.serviceName="run.googleapis.com"
 protoPayload.methodName=~"[.](Services|Jobs|WorkerPools)[.](Create|Update|Replace)[A-Za-z]+$"`,
 };
 
 describe("the alert policies", () => {
-  it("are one per item of section 11, each with its filter, on, and sent to both channels", async () => {
+  it("are one per item of section 11 and one on the alerts and logs themselves, each with its filter, on, and sent to both channels", async () => {
     const policies = (await run(RUNNING)).ofType("monitoring/alertPolicy:AlertPolicy");
     const filters = policies.map(({ name, inputs }) => {
       const [condition] = inputs.conditions as { conditionMatchedLog: { filter: string } }[];
