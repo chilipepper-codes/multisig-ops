@@ -38,6 +38,26 @@ built, and nothing in it changes those rules.
   token-to-token swaps, and the stuck-transaction rule. One reading is put
   to the owner in section 5: that a way out is signed even when the ledger
   cannot be reached.
+- **Changed on 2026-12-15** (owner; ADR-002 D27): an unlisted token is
+  signed against another unlisted token (section 6), and a buy whose
+  transaction reverted gets its budget back (section 5).
+- **Decided on 2026-12-23** (owner; ADR-002 D30, D33, D34, D38), after the
+  owner read pull requests 3 to 7. None of it is in those pull requests:
+  1. **A bundle's approvals are replaced like its swap, and an attempt's
+     status is read without a signature** (D33). The owner found that a
+     fee increase for an approval alone, and for a whole bundle, was
+     refused. Fixed in a pull request of its own on top of this one,
+     which carries the change to section 5 and its tests.
+  2. **The lighter policy of section 6 is superseded by the guard's
+     trading checks, applied when signing** (D30). Section 6 describes
+     what is built and in force; section 6b specifies what replaces it,
+     in phase 2b.
+  3. **A paper request is evaluated by the same policy against a paper
+     ledger, and no signature is made** (D38; section 6b, phase 2b).
+  4. **The wallet's freeze** is a flag in the ledger the signer reads
+     when signing a trade (D34; section 6b, phase 2b). The instant stop
+     that exists today is unchanged: the owner revokes the service's
+     permission on the key (section 11).
 
 ## Context: the problems
 
@@ -123,6 +143,26 @@ against its own list as well.
   /v1/accounts/{account}/import`: the wallet's creation (section 8). Both
   refuse once the account has a key.
 
+**Added by the decisions of 2026-12-23**, each in the pull request or
+phase named:
+
+- `GET /v1/accounts/{account}/chains/{chainId}/attempts/{attemptId}` and
+  `GET /v1/accounts/{account}/chains/{chainId}/nonces/{nonce}` (D33; the
+  pull request on top of this one): what the ledger holds for an attempt
+  or a nonce. For each nonce: whether it is a swap or an approval of one,
+  the transaction signed there now, and the hash of every transaction
+  signed there for the attempt, with the ways out recorded at that nonce
+  as far as they were recorded. They read the ledger only: no quote, no
+  chain, no KMS, and they change nothing.
+- `POST /v1/evaluate` (D38; phase 2b): the body of `/v1/sign` with
+  `"mode": "paper"`. The answer is `would-sign` with what each limit has
+  left, or the refusal a live request would get. It never reaches the
+  KMS client and returns no signature and no raw transaction.
+- `POST /v1/accounts/{account}/chains/{chainId}/outcomes` (D38; phase
+  2b), paper mode only: the paper executor reports a simulated slice's
+  outcome (received amount, or reverted), which settles its paper
+  reservation as a receipt settles a live one.
+
 The signer signs transactions only. It never signs typed data or a message,
 so a router command that carries a signed permit cannot be served and its
 template refuses it.
@@ -177,18 +217,51 @@ the same nonce.
   transaction can pay: the gas limit is the engine's to set as well. So a
   trade also has a cap on its gas limit, per chain (built in slice 2). The
   cap and the ceiling bound one transaction; they do not bound how many.
-- **Open: how many transactions' fees** (found in the build of slice 2,
-  2026-12-10; put to the owner). The first answer written here was that a
-  trade's fees count in the rolling budget of section 6. It cannot be built
-  that way: the budget is in dollars, so every trade would need ether's
-  price, a plain sale included, which today reads nothing; and a budget
-  used up by buys would then refuse the sales of what was bought, until
-  the window moves. Proposed instead: fees have their own allowance per
-  window, per chain, counted in the native coin and set in the
-  configuration. Each trade's transaction counts for its gas limit times
-  its maximum fee when it is first signed, a replacement for the increase,
-  in the same commit as the claim. No price is read, and a buy cannot
-  block a sale.
+- **Fees are bounded per transaction, and transactions are not counted**
+  (owner, 2026-12-11). The cap and the ceiling bound one transaction, a
+  trade or a way out. Nothing bounds how many: on this wallet the budget
+  counts the dollars spent on unlisted tokens, a sale and a trade of a
+  listed token debit nothing, and a thousand small trades each pass. (The
+  limits that count transactions are the guard's, on the Safe.) Three
+  bounds on the number were considered and dropped:
+  - fees counted in the rolling budget of section 6: not buildable, since
+    the budget is in dollars and every trade would then need ether's
+    price, and a budget used up by buys would refuse the sales of what
+    was bought;
+  - a fee allowance per window in the native coin, debited in the claim's
+    commit: the owner first agreed to it, then asked whether a bound per
+    transaction was not enough;
+  - a count of transactions per hour in the service's memory, for trades
+    and for ways out. The count of ways out was built (100 an hour) and
+    taken out again before any merge.
+
+  Why none is kept. The bound per transaction has to leave room for a fee
+  spike, so it sits far above a normal fee; a count high enough for a busy
+  wallet, times that bound, is a sum too large to mean anything, while a
+  wallet that sends hundreds of transactions an hour can still reach the
+  count and be refused for a reason that has nothing to do with its funds.
+  A count on ways out alone protects nothing, because the same fees can be
+  burned through small trades. A count kept in memory also holds the
+  service to one instance, and the app would have to show it. And it would
+  not touch the worse attacks this design already accepts: whoever
+  controls the app can sell unlisted holdings for too little and push a
+  listed pool before asking for a signature (section 6). Those take money;
+  burning fees destroys it, and pays nobody on Base or Robinhood Chain,
+  where fees go to the chain's own sequencer.
+
+  **The residual, accepted.** A compromised app can burn the wallet's
+  native coin in fees, and the reserve it first swaps into the native
+  coin on a listed pair, as fast as the chain takes transactions, each
+  within its bound. Nobody gains by it on the first chains.
+
+  For later, recorded so that it is not rediscovered. On Ethereum a block
+  builder is paid the tip, so before this wallet is enabled there a
+  transaction's tip gets its own cap, which needs no counter. For a
+  public release the owner's idea is a security level chosen when the
+  wallet is created; its unit should be money, a fee budget per day in
+  the native coin, which a busy wallet on a cheap chain never reaches,
+  and it must not be changeable by the app alone, or a compromised app
+  raises it.
 - **A way out has its own fee bound** (owner, 2026-12-10). Without any
   bound, a compromised app could spend the wallet's native coin on fees in
   one transaction, with a cancel that carries a huge fee. Tokens and
@@ -198,22 +271,6 @@ the same nonce.
   configuration. It is a fixed number read at start, not a figure computed
   from prices, which is the kind of check the owner accepts on a way out
   (below). Past it, the owner signs with break-glass or uses the seed.
-- **Open: how many ways out** (found in the review of slice 2, 2026-12-10;
-  put to the owner). The bound above is per transaction. Nothing bounds
-  their number, and a way out reads no ledger, so none can be counted
-  there. A compromised app can ask for approval resets or token transfers
-  on a contract of its own that uses up the whole gas limit (the signer
-  cannot tell a token from any other contract), each paying the way out's
-  gas cap times its fee ceiling, one after another, until the native coin
-  is gone. The fees go to whoever builds the block: on Base and Robinhood
-  Chain the chain's own sequencer, so nobody gains and the loss is the
-  wallet's native coin; on Ethereum a block builder can be the attacker.
-  Tokens and stablecoins are not touched. Proposed: a count kept in the
-  signer's memory, a fixed number of ways out per hour per wallet, in the
-  configuration. It reads no ledger, no chain and no price, so it cannot
-  fail; past it, the owner signs with break-glass or uses the seed. A
-  restart of the service resets the count, and the service runs as one
-  instance.
 
 **The chain counts the nonces, not the ledger.** The engine picks each
 nonce from the chain. The ledger is not a counter: it only records which
@@ -256,7 +313,9 @@ bound.
 
 One Firestore document per (account, chain, nonce), created with the
 precondition "must not exist", which Firestore applies atomically. It holds
-the attempt id, a hash of the intent, the fees, and the signed transaction.
+the attempt id, a hash of the intent, the fees, the signed transaction, and
+the hash of every transaction signed at that nonce for it, fee bumps
+included (2026-12-15: the credit below needs them).
 A bundle's documents are created in one commit, all or none.
 
 - **The same intent again** returns the stored signed transaction. KMS is not
@@ -265,6 +324,45 @@ A bundle's documents are created in one commit, all or none.
   with the same target, calldata and value, and higher fees. In a bundle each
   transaction is replaced on its own; replacing the swap does not need the
   approval again.
+- **An approval is replaced on its own too** (owner, 2026-12-23; ADR-002
+  D33). As first built it could not be. The policy refuses an approval
+  that arrives without its swap, rightly, since it cannot tell which swap
+  it is for; so a fee increase for the token's approval alone came back
+  `approval-not-for-its-swap`, for Permit2's approval alone
+  `not-a-wallet-transaction`, and a stuck approval could not be hurried.
+  The ledger knows what the policy cannot. When a bundle is first
+  claimed, each approval's record names the swap it was validated with:
+  that swap's nonce and deadline. A request of one intent is then looked
+  up in the ledger before the policy is asked:
+  - its nonce holds an approval's record for the same attempt: it is that
+    approval again or its replacement, and the policy is not asked. The
+    target, calldata, value and gas must be the record's
+    (`replacement-changes-transaction`); **its spender must still be
+    listed today** (`approval-spender-not-listed`: the record proves it
+    was validated once, not that the configuration still approves it, so
+    a router taken off the list gets no further signature); the trade
+    fee ceiling and gas cap apply; the same intent again, already
+    signed, returns what is stored; anything that asks the key (a fee
+    increase, which needs both fees higher, or the same intent claimed
+    and never signed) needs **the swap's deadline still ahead**
+    (`approval-swap-deadline-passed`): after it the swap cannot execute,
+    so no new signature is made for its approval, and the way on is the
+    cancel at that nonce;
+  - anything else (a free nonce, a swap's record, a record of another
+    attempt) goes to the policy as before. **A new approval on its own is
+    still refused**, to any spender, and so is the held approval with
+    another spender or amount. Nothing is signed here that was not
+    validated with a swap before.
+- **A bundle is replaced as a bundle.** A bundle whose every nonce is held
+  passes the policy whole, as a first request does, and then each entry is
+  the same intent as its record or a replacement of it by the same
+  attempt (`bundle-nonce-already-claimed` for another attempt's nonce).
+  The rewritten records go in one commit, each under its version: all or
+  none. A bundle with some nonces held and some free stays refused. The
+  bundle must still be whole: the swap with exactly its approvals. Once
+  an approval has landed, the rest is raised one transaction at a time.
+- **No replacement is debited:** the attempt was debited when it was
+  first claimed.
 - **A different trade at a nonce already claimed** is refused.
 - **A trade already signed at one nonce is not signed at another** while the
   first nonce is unconsumed on chain (above).
@@ -277,11 +375,78 @@ A bundle's documents are created in one commit, all or none.
   window, kept in one document per account and changed in a Firestore
   transaction (serializable, by Firestore's own guarantee). A fixed window
   would let twice the budget through across its boundary.
+- **A buy that reverted gets its budget back** (owner, 2026-12-15; ADR-002
+  D27). The debit is still made at signing: the signer cannot wait for the
+  result. It is taken off again on one proof only: the signer's own node
+  returns a receipt for a transaction the signer signed for that buy, and
+  the receipt says it reverted.
+  - Why that is proof. A reverted transaction changes nothing but the
+    nonce and the fee paid. A nonce is mined once, so no other signature
+    of the same buy (a fee bump) can land after it. That is why the record
+    keeps the hash of every transaction signed at its nonce, not only the
+    last.
+  - Nothing else credits. Not a transaction the node does not know:
+    absence proves nothing. Not a nonce the chain shows consumed by a
+    transaction the signer cannot name. A buy replaced by a cancel keeps
+    its debit until the window rolls: that is rare, and proving it would
+    make a rule depend on the record of a way out, which no rule reads.
+  - When. Before a buy is checked against the budget, the debits of the
+    window that are neither credited nor known to have landed are looked
+    up. A receipt that says the buy landed closes its debit for good, so
+    it is not looked up again. A credited debit stays on the record, with
+    the hash that proved it, and no longer counts. The budget reported by
+    `GET /v1/accounts/{account}` is what a buy would find: it does the
+    same lookups and writes nothing.
+  - A read that fails credits nothing, and refuses nothing that would
+    have passed without it. A receipt is read strictly: for that hash, in
+    a block, with a status of success or reverted; anything else is a
+    failed read. Should the node report one success and one revert at
+    one nonce, the buy counts as landed.
+  - The work is bounded: at most 16 open debits are looked up per
+    request, the newest first, and 32 receipts, shared across them one
+    hash per debit in turn, so that one buy bumped many times cannot take
+    the reads from the others. The node's chain id is checked once for
+    all of them. The lookup has its own time limit of 2.5 seconds; past
+    it, the reads still pending count as failed. A debit past the bound
+    keeps counting.
+  - The credit trusts the signer's own node, as the quote does: a node
+    that lies about receipts gives the budget back at will.
+  - Why. A slippage revert is routine on a thin token. Its retry is a new
+    attempt and is debited again, so a buy that reverted twice used three
+    times its size of the budget.
+  - The residual. The receipt is read at the latest block, like the
+    quote. A reorganisation that turns a reverted buy into a landed one
+    after its credit lets that buy through twice. On the first chains
+    only the sequencer could bring that about. Before this wallet is
+    enabled on Ethereum the credit waits for a finalized block.
 - The claim and the debit are written before KMS is asked. A crash in between
   leaves a claimed record, and the same intent then completes it.
 - **A way out is recorded after it is signed, when the ledger can be
   reached.** If it takes a nonce a trade holds, it replaces that trade on
-  chain when its fees are higher, and the record says so.
+  chain when its fees are higher, and the record says so. Each is also
+  listed in one document per nonce, written in the same commit, so that a
+  status read can show the ways out at a nonce.
+- **What was signed can be read back** (owner, 2026-12-23; ADR-002 D33):
+  `GET /v1/accounts/{account}/chains/{chainId}/attempts/{attemptId}` and
+  `.../nonces/{nonce}` (section 3). They answer from the ledger alone:
+  no key, no chain, no policy, no quote, and they write nothing. Each
+  transaction of a bundle is its own attempt, so a slice is read by its
+  attempts; an approval's answer names its swap's nonce and deadline.
+  - **The list of signed hashes is complete for trades.** A signature is
+    stored on its record before it is returned; one whose storing failed
+    is not returned, and the same request then completes the record. So
+    "the nonce is consumed and none of these hashes has a receipt" proves
+    that no transaction of the attempt landed.
+  - **The list of ways out is best effort**, and the answer says so: a
+    way out signed while the ledger could not be reached is not on it.
+    That is the price of signing a way out without the ledger, which
+    stands. The engine therefore confirms a cancel on chain (the nonce
+    consumed, no receipt for a hash of the attempt), never from this
+    list alone. A list that cannot be read does not fail the read: the
+    record is answered with no ways out and a flag that says so.
+  - A nonce that holds no trade's record answers "not found", even if a
+    way out was recorded there. A record written before approvals named
+    their swap reads as a swap and is never replaced as an approval.
 
 Firestore's free tier (1 GiB, 50,000 reads and 20,000 writes a day, one
 database per project, the `(default)` one) is far above this load.
@@ -292,7 +457,7 @@ The signer classifies an intent from its target, calldata and value alone,
 then applies the first rule that matches.
 
 **Always signed: the way out.** These read no price, no token list, no
-router list, no budget, no chain state and no ledger (section 5). They
+budget, no chain state and no ledger (section 5). They
 depend on three things only: the caller check, the configuration loaded at
 start, and KMS.
 
@@ -300,27 +465,37 @@ start, and KMS.
 |---|---|
 | Transfer of the native coin to a destination | Empty calldata, target on the destination list |
 | Transfer of any token to a destination | `transfer(to, amount)` with `to` on the destination list, no value |
-| An approval set back to zero | `approve(spender, 0)`, no value |
+| An approval set back to zero | `approve(spender, 0)`, no value, for a spender the signer knows (below) |
 | Cancelling a stuck transaction | Target is the wallet itself, no value, empty calldata, at any nonce (it need not be one the ledger holds: the stuck transaction may have come from break-glass) |
 
-**Open: the approval reset on a contract that is not an ERC-20** (found in
-the review of the core, 2026-12-10). The signer sees a target address and
-calldata; it cannot see what kind of contract the target is. The app only
-ever resets approvals on tokens, but the question is what a compromised app
-could have signed: the same bytes sent to an NFT contract mean "approve
-this address for token number 0" (ERC-721 uses the same function), which
-hands over that NFT if the wallet holds it. This wallet sets no approval on
-an NFT and holds none by design (range positions are the Safe's path), and
-Uniswap's position NFTs number from 1, so the exposure is an NFT numbered 0
-that reached the wallet some other way. Telling an ERC-20 from an NFT needs
-a read of the contract, which a way out must not depend on, and which the
-contract itself answers. Proposed to the owner: the reset is signed only
-for a spender the signer knows, which are the listed routers, Permit2, and
-a list of routers taken off the list since, kept for revoking only. Those
-are the only spenders this system ever approves, and an NFT approved to one
-of them is of no use to a thief. An approval made outside the signer, with
-the seed in another wallet, is then revoked from that wallet or with
-break-glass.
+**The approval reset is signed for known spenders only** (found in the
+review of the core; owner, 2026-12-10). The signer sees a target address
+and calldata; it cannot see what kind of contract the target is. The app
+only ever resets approvals on tokens, but the question is what a
+compromised app could have signed: the same bytes sent to an NFT contract
+mean "approve this address for token number 0" (ERC-721 uses the same
+function), which hands over that NFT if the wallet holds it. This wallet
+sets no approval on an NFT and holds none by design (range positions are
+the Safe's path), and Uniswap's position NFTs number from 1, so the
+exposure was an NFT numbered 0 that reached the wallet some other way.
+Telling an ERC-20 from an NFT needs a read of the contract, which a way out
+must not depend on, and which the contract itself answers.
+
+So the reset is a way out only when its spender is one the signer knows,
+from the configuration loaded at start, for that chain:
+
+- a listed router;
+- Permit2, as named by a listed router;
+- an address on the chain's `revokeOnlySpenders` list: routers taken off
+  the list since, kept so that what was approved to them can still be
+  revoked. Taking a router off the list means moving its address here (the
+  runbook, slice 3).
+
+Those are the only spenders this system ever approves, and an NFT approved
+to one of them is of no use to a thief. A reset for any other spender is
+refused with the rule `approval-reset-unknown-spender`. An approval made
+outside the signer, with the seed in another wallet, is revoked from that
+wallet or with break-glass.
 
 **Signed under the trading rules.**
 
@@ -345,10 +520,9 @@ break-glass.
     stablecoins, ether and wrapped ether, named in the configuration): the
     amount spent, in dollars, counts against the budget for the window.
     Ether is valued through its own listed pool.
-  - *An unlisted token sold* for a reserve asset: passes on the app's
-    minimum, which must be above zero.
-  - *An unlisted token swapped for another unlisted token*: refused, since
-    what is spent cannot be valued. It goes through a reserve asset.
+  - *An unlisted token sold* for a reserve asset, or swapped for another
+    unlisted token: passes on the app's minimum, which must be above zero.
+    Nothing is debited: no reserve asset is spent.
 
   **A reserve asset that is also listed** (clarified in the review of
   slice 2, 2026-12-10). Ether has to be listed, since it is valued through
@@ -368,11 +542,24 @@ break-glass.
   against a stablecoin. Where each token is listed against the other, the
   minimum must meet both pools' floors.
 
-  Both refusals of a token against a token are kept (owner, 2026-12-10).
-  The cost is two swaps where one would do. For a public release the app
-  is to offer a token-to-token swap and cut it into two legs through a
-  stablecoin or ether itself (portfolio-tools' roadmap); the signer's rule
+  **A token against a token** (owner, 2026-12-10 and 2026-12-15). A listed
+  token against anything but its pool's other asset stays refused. It is
+  what makes the quote mean something: otherwise a listed token would
+  leave unpriced through an unlisted pair. The cost is two swaps where one
+  would do; for a public release the app is to offer that swap and cut it
+  into two legs itself (portfolio-tools' roadmap), and the signer's rule
   does not change for it.
+
+  An unlisted token against another unlisted token was refused too, until
+  2026-12-15, since what is spent cannot be valued. That refusal bounded
+  nothing (ADR-002 D27). An unlisted holding can already be sold for a
+  reserve asset through any pool the app names, at any minimum above
+  zero, so its whole value was within a compromised app's reach either
+  way; swapping it for the attacker's coin loses that holding and no
+  more. Reserve assets still leave only through a buy, which the budget
+  counts. What the refusal cost was two swaps, the second a buy that used
+  the budget: moving from one unlisted token to another spent the budget
+  meant to bound a compromised app.
 - **Anything else** is refused: "not a transaction this wallet signs".
 
 **A check that cannot run refuses that trade and nothing else** (D26). If
@@ -380,7 +567,8 @@ the quote, the chain read, the ledger or a template cannot be read, the swap
 is refused with the reason, and every way out above still signs.
 
 **The quote is the pool's live price, not an average: an accepted
-residual** (owner, 2026-12-10). D26 calls this policy the guard's checks,
+residual** (owner, 2026-12-10; closed by section 6b once phase 2b is
+built, for pools that keep a history). D26 calls this policy the guard's checks,
 mirrored. The guard pairs its floor with a band against the pool's short
 average (D3), which is what stops a pushed pool. A quote "at the latest
 block" does not: whoever controls the engine can push the listed pool, ask
@@ -391,6 +579,153 @@ check for v3-style pools (with ADR-002 D10's slot count) is added in a later
 release, when such a pool is first listed: the first venues (Uniswap v4 on
 Robinhood Chain, Uniswap v2 and Aerodrome on Base) keep no usable history,
 so it would protect none of them.
+
+### 6b. The guard's trading checks, applied when signing (owner, 2026-12-23; ADR-002 D30; build phase 2b, not built)
+
+Section 6 is what pull requests 3 to 7 built. The owner's decision of
+2026-12-23 replaces its trading rules, and only those: the ways out, the
+approvals, the templates, the ledger's never-send-twice rules, the fee
+bounds and the wallet's creation stand as they are. The aim is that the
+trading wallet meets what the Safe will meet through the guard, so that
+the whole trading experience can be tested with this wallet. Why, and
+what the wallet still does not test, is ADR-002 D30.
+
+**The rule that replaces "the listed-token quote and the budget".** A
+swap that passed its template is checked as the guard checks it
+(ADR-001, "The guard"), in this order, and the first failure is the
+refusal:
+
+| Check | What the signer reads | Refusal |
+|---|---|---|
+| The wallet is not frozen | The freeze flag for the wallet and chain, in the ledger | `frozen` |
+| The token bought is listed, or the buy fits the allowance | Configuration; the allowance's rolling total | `allowance-exceeded` (today's `budget-exceeded`, renamed) |
+| The token given or received has a reference this trade can be priced by | Configuration: up to three references per token, each a pool with its kind and tier, as the registry holds them | `no-reference-for-pair` (today's refusal of a listed token against anything but its pool's other asset) |
+| The floor (D1) | The best live quote for this size across the token's deep references, at the latest block | `below-floor`: the minimum is under the quote less the floor's tolerance |
+| The band (D3) | The reference pool's time-weighted price over the tier's averaging period, from the pool's own oracle | `past-band`: the minimum is further from the average than the band allows, on the side that hurts |
+| The feed (D4) | The token's Chainlink feed where one is assigned, with its freshness and its agreement with the average | `past-feed`; a feed that is stale or disagrees is dropped, as in the guard |
+| A weak reference (D9): a pool with no history | The live quote for the trade's own size, the hook included | `below-floor`; no band applies; a buy counts against the weak-reference limit |
+| The new-token and weak-reference buy limits (D6) | Their rolling totals | `new-token-limit`, `weak-reference-limit` |
+| The loss lock (D5, D32) | The window's total of shortfalls and reservations, and the measured book | `loss-lock`: a buy whose worst case would take the total past the percentage; with the lock tripped, a buy, and a stablecoin-to-stablecoin swap that is not a protected conversion |
+| The protected conversion (D37) | Both stablecoins' feeds, their ages, the sequencer feed where the chain has one, the pool's average | `conversion-no-trusted-price`, `conversion-below-feed-rate`, `conversion-total` |
+| The deadline | The swap's own deadline in its calldata | `deadline-too-far`: more than the chain's limit ahead, two minutes by default |
+
+The names are the guard's revert reasons too: one vocabulary, kept in the
+scenario list below, so the app explains a refusal the same way whichever
+path made it.
+
+**Which check a pool gets is the guard's rule, not a choice made here.**
+A v3-style pool with enough history gets the band against its average. A
+pool with none, a Uniswap v4 pool or a v2-style one, is a weak reference:
+the live quote for the trade's own size, no band, and the weak-reference
+buy limit. On the first chains most listed pools are of the second kind,
+as they will be for the Safe.
+
+**The checks bear on the minimum in the calldata.** The router enforces
+the minimum, so what holds for the minimum holds for the result. The
+signer never sees the result when it signs; ADR-002 D30's table lists
+each place where that differs from the guard and what is done about it.
+In short:
+
+- **No fallback.** The guard swaps through the reference pool itself
+  when the route pays less than the floor. The signer refuses with
+  `below-floor`, and the engine routes through the reference pool. A
+  swap signed at a passing minimum that the route then misses reverts,
+  and the engine retries: gas is lost where the guard would have rescued
+  the trade.
+- **Signing time, not execution time.** The average and the feed are
+  read when signing. The deadline limit bounds how stale they can be at
+  inclusion. A fee increase is signed only if the same minimum still
+  passes against a fresh read.
+- **Worst case first, actual afterwards.** The loss lock and every limit
+  count a signed swap at once, at its worst case: the value given less
+  the value of the minimum, at reference prices, for the loss lock; the
+  value given, for the limits.
+
+**Pending and settled, in the ledger.** Each signed swap adds a
+reservation to the wallet's limits document, in the commit that claims
+its nonce: attempt, nonce, the value given, the worst-case shortfall,
+which limits it counts against, the token received and the time. A
+reservation is settled on the next trade of the wallet and when the
+account is read, by the receipts of every hash signed for the attempt
+(the lookups of section 5's credit, with their bounds):
+
+| What the chain shows | The reservation becomes |
+|---|---|
+| A hash of the attempt mined and successful | The actual shortfall: the value given less the value received, at the reference price of the signing; the received amount is the sum of the token's transfers to the wallet in that receipt. The limits keep the value given |
+| A hash of the attempt mined and reverted | Nothing: released from the loss lock and from every limit |
+| The nonce consumed, and no hash of the attempt has a receipt, on two reads a block apart | Nothing: released |
+| The received amount cannot be read (the native coin, which leaves no transfer log) | The worst case, kept |
+| Anything else, a failed read included | The worst case, kept; it ages out of the window after three days |
+
+So a pending transaction can make the signer refuse a buy the guard
+would have passed, never the reverse.
+
+**The measured book** is a stored total per wallet and chain. When a
+trade is checked and the total is over a day old, or on the owner's
+refresh from the app, the signer recounts the wallet's reserve assets
+and listed tokens at reference prices, a weak-reference token at its
+pool's live quote for the whole balance. A lower count replaces the
+total at once; a higher one only when the total is over a day old. A way
+out never touches the ledger, so a sweep lowers the book at the next
+recount.
+
+**The freeze** (D34). A flag per wallet and chain in the ledger. Set: no
+trade is signed, a protective one included, and every way out is still
+signed. The app sets it with one call. It is cleared only from the
+signer's own project by the owner, and the signer honours a clearing
+only once the configured unfreeze delay has passed since it was
+requested, three days by default. A transaction signed before the
+freeze can land until its deadline: the residual the owner accepts.
+
+**Change control is not mirrored.** The references, tiers, bands,
+limits and feeds are the signer's configuration, in the registry's
+shape and with its defaults, deployed by the owner. No key and no delay
+stand in for the Safe's ceremonies here.
+
+**Paper mode** (D38). `POST /v1/evaluate` runs this section's code path
+with two differences: every record it reads and writes is in a paper
+namespace of the ledger (paper nonce claims, paper reservations, paper
+limits, a paper book seeded from the paper account's balances), and the
+service stops before the KMS client. The paper namespace is keyed apart
+from the live one, so a live request cannot read it and a paper request
+cannot claim a live nonce or use live room. The paper executor reports
+each simulated outcome, which settles the paper reservation. The
+refusal a paper order shows is the refusal the live order would get.
+
+**One scenario list, two paths.** `scenarios/trading-checks.json`
+holds, for each case, the pool state, the trade and the expected
+answer: passes, or the refusal's name. The signer runs it on a fork in
+phase 2b. The guard runs the same file on a fork in phases 4 and 5. A
+case whose answers differ between the two says why, by the row of
+ADR-002 D30's table. The first cases:
+
+- *allowed:* a sale and a buy inside the band; a sale above the average
+  and a buy below it, whatever the gap; a sale of a weak-reference token
+  at its live quote; a buy that fits the room left under the loss lock;
+  a sale with the lock tripped; a sale of a token into ether with the
+  lock tripped; a protected conversion with the lock tripped; a buy of
+  an unlisted token under the allowance; every way out, with the wallet
+  frozen and with every limit used;
+- *must fail:* a minimum under the floor; a sale more than the band
+  under the average, and a buy more than the band over it; the same
+  against a fresh feed; a buy past the loss lock's room, and any buy
+  with the lock tripped; a second buy signed while the first is pending
+  that would only fit if the first were not counted; a stablecoin swap
+  with the lock tripped and a stale feed, a missing feed, a feed at
+  zero, a rate below the feeds' less the tolerance, or the conversion
+  total used; a buy past the new-token limit and past the weak-reference
+  limit; any trade with the wallet frozen; a fee increase after the
+  average moved past the minimum; a deadline past the limit;
+- *differs by path:* a route that pays less than the floor (the guard
+  falls back and the trade passes; the signer refuses `below-floor`); a
+  swap sent through a contract (the guard refuses; not applicable to
+  the wallet).
+
+**To verify when 2b is built:** that the signer's read of a v3-style
+pool's average and of each feed equals the guard adapter's read at the
+same fork block; the received amount read from a receipt for each
+router and pool kind the templates allow; what the extra reads cost a
+signature in time, against the engine's slice interval.
 
 ### 7. Router templates
 
@@ -483,8 +818,9 @@ One file per instance in this repository, validated at startup; the service
 refuses to start on an unknown field or a wallet address that does not match
 the key. Per chain: the routers with their template, the destinations, the
 listed tokens (token, pool, pool kind, tolerance), the reserve assets, the
-budget and its window, the fee ceiling for trades, and the name of the
-secret holding the node endpoint.
+budget and its window, the fee ceiling and gas cap for trades and for ways
+out, the spenders kept for revoking only,
+and the name of the secret holding the node endpoint.
 Changing it is a deploy by the owner.
 
 ### 10. Two instances, and who deploys each
@@ -569,6 +905,18 @@ read.
    Pulumi program with the audit configuration and the alerts; the runbook
    (deploy, list a token, add a destination, freeze, break-glass).
 
+Added on 2026-12-23, each a pull request the owner reads:
+
+- **Approval replacement and attempt status** (ADR-002 D33): on top of
+  slice 2's review branch, before slice 3.
+- **2b. The guard's trading checks, the freeze flag and the paper
+  evaluation** (section 6b; ADR-002 D30, D34, D38): after slice 3, so
+  that the wallet can be created and used under the lighter policy
+  first. Its own pull requests: the references and the average's read;
+  the limits, the loss lock and the reservations; the conversion and
+  the feeds; the freeze; the paper namespace and `/v1/evaluate`; the
+  scenario list on a fork.
+
 ## Tests
 
 - **Hermetic:** a fake KMS holding an anvil key; the ledger behind a small
@@ -577,10 +925,33 @@ read.
   property stated as a test: with at least one destination, a way out signs
   whatever the lists, the quote, the budget and the ledger hold, and with
   the chain and Firestore both unreachable. Its only dependencies are the
-  caller check, the configuration loaded at start, and KMS.
+  caller check, the configuration loaded at start, and KMS. And the
+  credit's must-fail list (section 5): no credit for a transaction the
+  node does not know, for a receipt that says it landed, for a hash the
+  signer did not sign for that buy, for a consumed nonce with no receipt
+  of ours, or when the read fails; a fee bump's earlier signature that
+  landed keeps the debit. And for the replacements of 2026-12-23: the
+  three refusals the owner met, reproduced against the code before the
+  fix; an approval raised alone, of each kind; a whole bundle raised; a
+  bundle that landed in part, raised one transaction at a time; a lost
+  response (the same request again returns the stored signature, the key
+  asked once); a restart on the same ledger; two concurrent fee
+  increases, one of which gets `ledger-conflict`; and what stays
+  refused: a new approval alone at a free nonce and at a held one, the
+  held approval with another spender or amount, another attempt at the
+  nonce, a fee increase past the swap's deadline, past the ceiling, a
+  held approval whose router was taken off the list since (on a restart
+  with the changed configuration), a first signature for a claimed
+  approval past its swap's deadline, and a bundle with some nonces held
+  and some free. The status reads are
+  shown to make no key, chain or quote call and no write.
 - **Fork:** an anvil fork pinned to a block, run from a committed state dump
   with no node key in CI: each template's reading against what the router
-  does (section 7).
+  does (section 7); and a bundle left unmined, each of its transactions
+  raised alone and broadcast over the original, after which the raised
+  ones are mined in nonce order, the originals have no receipt, and the
+  swap paid at least its minimum (Universal Router through Permit2 on
+  Robinhood Chain's state, Aerodrome on Base's).
 - **Against the real services, on the test instance only:** the Firestore
   preconditions and transaction, the KMS signature and its recovery, the
   import of a browser-wrapped key. These are the facts marked below.
@@ -604,6 +975,13 @@ read.
   slice whatever the count (section 6). A signed permit in the router's
   calldata is not an option: the signer signs no typed data (section 3).
 - What an HSM key costs a month. Not read.
+- How each first chain's node reports a reverted swap in its receipt (the
+  status field and its value), read on the fork; the credit rests on it.
+  Read on 2026-12-15 on anvil loaded with Robinhood Chain's and Base's
+  states: a reverted swap's receipt has status `0x0`, a success `0x1`,
+  and a signature replaced by its fee bump has no receipt
+  (`signer/test/fork/receipts.test.ts`). A live node's answer was not
+  read; one that differs fails the strict read and credits nothing.
 
 ## Consequences
 
@@ -616,6 +994,8 @@ read.
 - The residuals are those of D26 and story 27, with two this record makes
   explicit and the owner accepted on 2026-12-10: a listed token's check is
   against the pool's live price (section 6), and a compromised app at the
-  moment the wallet is created takes it (section 8).
+  moment the wallet is created takes it (section 8). And one of
+  2026-12-15: a reorganisation after a reverted buy was credited lets that
+  buy through twice (section 5).
 - ADR-001's signer paragraph, ADR-002 D26 and story 27 are amended in the
   same pull request with what this record adds to the rules.

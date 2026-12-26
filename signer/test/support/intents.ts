@@ -35,6 +35,10 @@ export const AERO_TOKEN: Address = getAddress("0x0000000000000000000000000000000
 export const AERO_POOL: Address = getAddress("0x0000000000000000000000000000000000000d02");
 /** A second dollar stablecoin, eighteen decimals: a reserve asset on no list, in the tests that configure it. */
 export const DAI: Address = getAddress("0x0000000000000000000000000000000000000c01");
+/** A router taken off chain 31337's list, kept there for revoking only. */
+export const REVOKE_ONLY_SPENDER: Address = getAddress("0x00000000000000000000000000000000000000ab");
+/** A spender the signer does not know on any chain. */
+export const UNKNOWN_SPENDER: Address = getAddress("0x00000000000000000000000000000000000000ac");
 /** Tokens on no list. */
 export const MEME: Address = getAddress("0x0000000000000000000000000000000000000f0a");
 export const OTHER_MEME: Address = getAddress("0x0000000000000000000000000000000000000f0b");

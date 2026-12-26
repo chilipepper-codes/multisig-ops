@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { ChainConfig } from "../src/config.js";
-import { budgetId, decodeBudget, encodeBudget } from "../src/ledger/budget-record.js";
+import { budgetId, decodeBudget, encodeBudget, OPEN, type Debit } from "../src/ledger/budget-record.js";
 import { MalformedRecord } from "../src/ledger/records.js";
 import { microDollarsOf, toMicroDollars } from "../src/quote/dollars.js";
 import { quoteFloor, quoteListedPool, QuoteUnavailable, v2AmountOut } from "../src/quote/quote.js";
@@ -113,16 +113,16 @@ describe("the dollar value of a reserve asset", () => {
 
 describe("the budget", () => {
   const at = (secondsAgo: number) => new Date(NOW.getTime() - secondsAgo * 1000).toISOString();
-  const debits = [
-    { attemptId: "old", at: at(86_400), microDollars: 500_000_000n },
-    { attemptId: "recent", at: at(86_399), microDollars: 300_000_000n },
+  const debits: Debit[] = [
+    { attemptId: "old", at: at(86_400), microDollars: 500_000_000n, outcome: OPEN },
+    { attemptId: "recent", at: at(86_399), microDollars: 300_000_000n, outcome: OPEN },
   ];
 
   it("counts a debit while it is younger than the window", () => {
     expect(debitsInWindow(debits, NOW, 86_400).map((d) => d.attemptId)).toEqual(["recent"]);
     expect(spent(debits)).toBe(800_000_000n);
     expect(leftInWindow(debits, trade.budget, NOW)).toBe(700_000_000n);
-    expect(leftInWindow([{ attemptId: "x", at: at(1), microDollars: 2_000_000_000n }], trade.budget, NOW)).toBe(0n);
+    expect(leftInWindow([{ attemptId: "x", at: at(1), microDollars: 2_000_000_000n, outcome: OPEN }], trade.budget, NOW)).toBe(0n);
   });
 
   it("writes dollars and cents for the owner, rounded down", () => {
@@ -136,6 +136,27 @@ describe("the budget", () => {
     expect(budgetId(WALLET, 8453)).toBe(`${WALLET.toLowerCase()}-8453`);
   });
 
+  const HASH = `0x${"7e".repeat(32)}` as const;
+  const closed: Debit[] = [
+    { attemptId: "landed", at: at(10), microDollars: 100_000_000n, outcome: { state: "landed", hash: HASH } },
+    { attemptId: "credited", at: at(9), microDollars: 200_000_000n, outcome: { state: "credited", hash: HASH } },
+    { attemptId: "open", at: at(8), microDollars: 50_000_000n, outcome: OPEN },
+  ];
+
+  it("keeps each debit's outcome, with the hash that proved it, and reads back as written", () => {
+    expect(decodeBudget(encodeBudget(closed))).toEqual(closed);
+  });
+
+  it("counts a landed or open debit, not a credited one", () => {
+    expect(spent(closed)).toBe(150_000_000n);
+    expect(leftInWindow(closed, trade.budget, NOW)).toBe(850_000_000n);
+  });
+
+  it("reads a debit written before outcomes existed as open", () => {
+    const old = JSON.stringify([{ attemptId: "a", at: at(1), microDollars: "5" }]);
+    expect(decodeBudget({ debits: old })).toEqual([{ attemptId: "a", at: at(1), microDollars: 5n, outcome: OPEN }]);
+  });
+
   it.each([
     ["no debits field", {}],
     ["debits that are not JSON", { debits: "[" }],
@@ -145,6 +166,18 @@ describe("the budget", () => {
     ["a debit at a time that is not one", { debits: JSON.stringify([{ attemptId: "a", at: "soon", microDollars: "1" }]) }],
     ["a debit with a negative amount", { debits: JSON.stringify([{ attemptId: "a", at: at(1), microDollars: "-1" }]) }],
     ["a debit with an amount as a number", { debits: JSON.stringify([{ attemptId: "a", at: at(1), microDollars: 1 }]) }],
+    ["an outcome that is not one", { debits: JSON.stringify([{ attemptId: "a", at: at(1), microDollars: "1", outcome: "maybe" }]) }],
+    ["a credit without its hash", { debits: JSON.stringify([{ attemptId: "a", at: at(1), microDollars: "1", outcome: "credited" }]) }],
+    ["a landing without its hash", { debits: JSON.stringify([{ attemptId: "a", at: at(1), microDollars: "1", outcome: "landed" }]) }],
+    [
+      "a credit whose hash is not one",
+      { debits: JSON.stringify([{ attemptId: "a", at: at(1), microDollars: "1", outcome: "credited", hash: "0x12" }]) },
+    ],
+    [
+      "an open debit with a hash",
+      { debits: JSON.stringify([{ attemptId: "a", at: at(1), microDollars: "1", outcome: "open", hash: `0x${"7e".repeat(32)}` }]) },
+    ],
+    ["a hash without an outcome", { debits: JSON.stringify([{ attemptId: "a", at: at(1), microDollars: "1", hash: `0x${"7e".repeat(32)}` }]) }],
   ])("refuses a record with %s", (_name, data) => {
     expect(() => decodeBudget(data)).toThrow(MalformedRecord);
   });

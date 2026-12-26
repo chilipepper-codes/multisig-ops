@@ -17,8 +17,12 @@ reason, and ADR-001 reads as the current design. In short:
   2-of-3 Safe queuing every other owner action through the Delay. The
   funded Safe is born with that Delay through a **bootstrap contract**,
   so a chain added later needs two keys, not three. The vault key or the
-  third key, alone, can **skip a queued entry** and **set the pause**.
-  The third key is for emergencies only.
+  third key, alone, can **hold the main queue for 30 days, once**
+  (until three keys clear the hold-used bit), skip an entry on the
+  whitelisting queue, and **freeze a trading key or both**; two keys
+  drop a queued entry at once (owner, 2026-12-23: one key no longer
+  skips on the main queue, so no key can prevent its own replacement
+  for good). The third key is for emergencies only.
 - **The trader role**, for the home Ledger and the app's KMS key: swaps
   and range-order opens through **the guard**, range-order closes,
   bridges, Hyperliquid and Kraken deposits under their allowances, the
@@ -37,11 +41,14 @@ reason, and ADR-001 reads as the current design. In short:
   must come from a listed factory), weak references for pools with no
   history (Uniswap v4), the routers, bridges and feeds, the bands and
   averaging periods, and the limits: the **loss lock** against the
-  measured book, the new-token and weak-reference buy limits, the degen,
-  Hyperliquid and Kraken allowances, the bridge-fee budget, and the
-  pause. Narrowing is one key; additions are the home key's behind the
-  **whitelisting Delay**, owned by the funded Safe; widening is two keys
-  through the Delay.
+  measured book (a bound on what a trading key can extract through bad
+  execution, not a drawdown stop; stablecoin conversions stay open under
+  it at Chainlink's prices), the new-token and weak-reference buy limits,
+  the degen, Hyperliquid and Kraken allowances, the bridge-fee budget,
+  and a suspended flag per trading key. Narrowing is one key; additions
+  are the home key's behind the **whitelisting Delay**, owned by the
+  funded Safe, and so is the removal of a reference that leaves another
+  strong one; widening is two keys through the Delay.
 - **The approver**, a Safe module that grants the guard an approval for
   the exact amount of each call.
 - **Hyperliquid:** the same Safe on HyperEVM as the account, fed only
@@ -49,7 +56,13 @@ reason, and ADR-001 reads as the current design. In short:
   version and action id, no order action in the role, API wallets for
   trading under the signer's order policy.
 - **The app's key** in Cloud KMS behind the signer, in a cloud project of
-  their own; a test key for testnets and forks.
+  their own; a test key for testnets and forks. The **trading wallet**
+  the signer holds is to meet the guard's trading checks, applied by the
+  signer (owner, 2026-12-23; phase 2b). What is built is its first,
+  lighter policy.
+- **Built so far:** the signer's core and the trading wallet's lighter
+  policy (phase 2, in review). Nothing else in this list exists yet; the
+  phases below say when each part is built.
 - **Verification:** a standalone verifier page, once per Safe; fork tests
   before any policy goes live; agents never hold a real key and never
   touch mainnet.
@@ -79,13 +92,14 @@ repository's side:
 |---|---|---|
 | 1. Paper mode | A paper TWAP on dev; nothing is sent | Nothing |
 | 2. A trading wallet held by the signer (owner, 2026-11-25: pulled forward, so illiquid positions can be sold before the multisig is ready) | Send a token to the wallet, arm a TWAP that sells it, stop it, sweep the stablecoins to a listed address | The signer service with the trading-wallet policy; its test instance and test key; the live key in the signer's own cloud project |
-| 3. The Safes | Create the system on a testnet with three test keys; run the verifier page; queue a two-key action and veto it with one key; add a second chain with two keys | Fork harness; bootstrap contract; setup plan; both Delays with expiration; veto role; verifier page |
-| 4. Guarded swaps by hand | Whitelist a token on testnet; swap both ways with the Ledger; see a refused trade with its reason; pause; clear the pause with two keys | Registry; guard swap; approver; v3-style adapter; whitelisting with the factory list and references; removal; pause and pause role; must-fail list |
-| 5. Limits | Trip the loss lock; buy an unlisted token under the allowance; withdraw the allowance; whitelist a v4-only token and meet its buy limit; watch a feed fall back | Loss lock and measured book; new-token limit; degen path, allowance and sale-only reference; allowance withdrawal; weak references and their buy limit; feed check; remaining adapters |
-| 6. The app key | Arm a TWAP on testnet without touching the Ledger; stop everything; receive alerts; see the gas top-up | Signer (test instance, test key); app key in the role; gas allowance; event catalogue |
+| 2b. The guard's trading checks on the trading wallet (owner, 2026-12-23) | Meet, with the wallet, the refusals the Safe will give: a sale past the band, a buy with the loss lock tripped, a stablecoin conversion under the lock, a frozen wallet; run a paper order through the same checks | In the signer: references and the short average, the feed check, the loss lock with reservations and settlement, the buy limits, the conversion, the freeze flag, the paper ledger and `/v1/evaluate`; the shared scenario list |
+| 3. The Safes | Create the system on a testnet with three test keys; run the verifier page; queue a two-key action, hold it with one key, see a second hold refused, drop it with two keys, clear the hold bit with three; add a second chain with two keys | Fork harness; bootstrap contract; the hold contract; setup plan; both Delays with expiration; veto role and drop role; verifier page |
+| 4. Guarded swaps by hand | Whitelist a token on testnet; swap both ways with the Ledger; see a refused trade with its reason; freeze one key and sell with the other; freeze both; clear a freeze with two keys; remove a reference with one key where another strong one remains | Registry; guard swap; approver; v3-style adapter; whitelisting with the factory list and references; removal, the one-key case included; the suspension per key and pause role; must-fail list |
+| 5. Limits | Trip the loss lock; convert one stablecoin into another under it, and see a stale feed refuse that; buy an unlisted token under the allowance; withdraw the allowance; whitelist a v4-only token and meet its buy limit; watch a feed fall back | Loss lock and measured book; the protected stablecoin conversion with the Chainlink feeds; new-token limit; degen path, allowance and sale-only reference; allowance withdrawal; weak references and their buy limit; feed check; remaining adapters |
+| 6. The app key | Arm a TWAP on testnet without touching the Ledger; freeze the app key from the app and exit with the Ledger; receive alerts; see the gas top-up | Signer (test instance, test key); app key in the role; gas allowance; event catalogue |
 | 7. Moving funds | Bridge between two testnets; meet the fee cap; a Kraken deposit on a fork | Bridge function with its rules, chain list and fee budget; Kraken allowance |
 | 8. Range orders through the Safe | Arm a ladder on a testnet Safe and watch it reload by itself, resting far from the price too | Range open and close in the guard; position manager policy; NFT refusals |
-| 9. Hyperliquid | Deposit within the allowance on testnet; trade through an agent; withdraw back; stop-everything empties free collateral | HyperEVM Safe; CoreWriter policy with action checks; deposit function; signer's order policy and loss counter; testnet soak |
+| 9. Hyperliquid | Deposit within the allowance on testnet; trade through an agent; approve an agent with the home key after the delay, and veto one; withdraw back; a freeze cancels opening orders and leaves reduce-only ones resting; the exit closes positions and returns collateral | HyperEVM Safe; CoreWriter policy with action checks; the agent Delay and its role; deposit function; signer's order policy and loss counter; testnet soak |
 | 10. Go-live | Small real funds on Robinhood Chain first; keys to their places; Hyperliquid last | Audit and its fixes; source verified; the Safe's app key in the signer's project; independent alerts per chain |
 
 What each phase builds here, in detail (phase 1 is the tracker's alone):
@@ -103,7 +117,9 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    signer's own configuration, deployed by the owner. **No rule may
    strand the wallet's funds**: a transfer of any token to a listed
    destination, an approval set back to zero and the cancelling of a
-   stuck transaction are signed whatever the trading rules say, and a
+   stuck transaction are signed whatever the trading rules say, each
+   within a fee bound of its own, the reset only for a spender the
+   signer knows (ADR-003 sections 5 and 6; owner, 2026-12-10), and a
    break-glass script lets the owner sign with the key from their own
    cloud identity, without the service; it is rehearsed here, on the test
    key and once on the live wallet before it is funded. The wallet's key
@@ -135,11 +151,45 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
      Aerodrome's router on Base, pinned against 301 real transactions and
      proved on anvil from committed states; the listed-token quote on the
      signer's own node; the rolling budget debited in the claim's commit; a
-     gas cap per chain and the ways out's own fee bound. Fees in the budget
-     are stopped, for the owner (`signer/README.md`).
+     gas cap per chain and the ways out's own fee bound. Fees are not in
+     the budget and transactions are not counted (ADR-003 section 5).
+   - **Built: the approval reset for known spenders only** (owner,
+     2026-12-10): a listed router, its Permit2 or a spender kept for
+     revoking. Transactions are not counted (owner, 2026-12-11): each is
+     bounded by its gas cap and fee ceiling, and the fee question is
+     closed in ADR-003 section 5 with its residual.
+   - **In review, its own pull request on top of the policy's (owner,
+     2026-12-23; ADR-002 D33):** a bundle's approvals replaced like its
+     swap, a whole bundle replaced as a bundle, no fee increase past the
+     swap's deadline, and two read-only endpoints that return an
+     attempt's status and every hash signed for it. As built before it,
+     a fee increase for an approval was refused, so a stuck approval
+     could not be hurried.
    - **Next:** creation and operations (the import, break-glass, the Pulumi
      program, the runbook); the templates left for later in
      `signer/README.md`.
+
+2b. **The guard's trading checks on the trading wallet** (owner,
+   2026-12-23; ADR-002 D30, D34, D37, D38; ADR-003 section 6b). **Not
+   built.** It supersedes the lighter trading policy of phase 2, which
+   stays in force until this replaces it. The signer applies, when it
+   signs, what the guard will apply inside the transaction: the floor,
+   the band against the reference pool's short average, the feed check,
+   the tiers and weak references, the loss lock with its measured book,
+   the new-token and weak-reference buy limits, the allowance, the
+   protected stablecoin conversion and the freeze. What a check at
+   signing cannot do, and how each difference is resolved or stated:
+   no fallback inside the transaction; every limit counts a pending
+   swap at its worst case, replaced by the actual shortfall from the
+   receipt and released on a revert or a cancel; the deadline capped so
+   that the price read at signing cannot be old at inclusion. The same
+   policy evaluates a paper request against a paper ledger and makes no
+   signature. One scenario list of allowed and must-fail cases runs
+   against the signer here and against the guard in phases 4 and 5.
+   Scheduled after phase 2's creation and operations slice, so the
+   wallet is usable first; it does not hold phase 3 back, and the
+   scenario list is written here first. The ways out and the owner's
+   direct use of the key are untouched. Security-critical: all of it.
 
 3. **The Safes.** The fork test harness: a Safe, Roles and Delay
    deployment on a fork of each chain, a policy applied, the allowed list
@@ -152,12 +202,19 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    the funded Safe at 3 of 3, the 2-of-3 Safe on its Delay, the
    whitelisting Delay owned by the funded Safe, both Delays with their
    cooldowns and expiration, the veto role for the vault key and the
-   third key, and adding a chain with two keys. The **verifier page**
+   third key, and adding a chain with two keys. **The emergency hold**
+   (owner, 2026-12-23; ADR-002 D31): the hold contract between the main
+   Delay and the Safe, installed at birth by the bootstrap; the veto
+   role scoped to its `invoke` and to the skip on the whitelisting
+   Delay only; the drop role for the 2-of-3 Safe; the fork tests D31
+   lists (a held execution reverts and executes unchanged afterwards, a
+   second invoke refused by every route, the bit cleared by three
+   signatures only, the three-key direct path unaffected). The **verifier page**
    (ADR-002 D21), with the verify script (the read-back and the must-fail
    list on a fork, once per Safe). HyperEVM (2026-11-05) and Robinhood
    Chain (2026-11-12) hold the Safe 1.4.1 stack, Roles 2.1.1, Delay 1.1.1
    and the factories at their canonical addresses, read from the chain.
-   Security-critical: the bootstrap, the setup plan, the policy.
+   Security-critical: the bootstrap, the hold, the setup plan, the policy.
 4. **Guarded swaps by hand.** The registry (the lists, the references
    with the factory check, the bands by depth and the averaging periods,
    who can change what), the guard's swap (the floor and its fallback,
@@ -167,7 +224,10 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    count, quote and swap), the
    whitelisting flow through the whitelisting Delay (a token with its
    reference, a factory, a router), adding a reference after the hour,
-   removal that keeps the sale check, the pause with the pause role, and
+   removal that keeps the sale check, the removal of a reference by the
+   home key through the whitelisting Delay where another strong one
+   remains (ADR-002 D36), the freeze as a suspension per trading key
+   with the pause role (ADR-002 D34; suspending both is the pause), and
    the must-fail list (ADR-001, Boundaries); the apply and verify scripts
    that read the modifier's events (no subgraph on Robinhood Chain); the
    policies for Base, Ethereum and Robinhood Chain as far as swaps go.
@@ -176,7 +236,12 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    limit; the degen path with its allowance and the sale-only reference;
    the allowance withdrawal on the stablecoin list; weak references
    (Uniswap v4 by live quote) with their buy limit; the price-feed check
-   with its fallback; the Aerodrome v2-style and Algebra adapters. To
+   with its fallback; the protected stablecoin conversion under a tripped
+   lock (ADR-002 D37: each stablecoin's Chainlink feed with its maximum
+   age, Base's sequencer-uptime feed, the conversion tolerance and the
+   conversion total, and a refusal, never a pool price, when a feed
+   cannot be trusted; the feed addresses read on 2026-12-23 are in
+   ADR-001); the Aerodrome v2-style and Algebra adapters. To
    settle here on a fork: time-weighted depth on those two adapters, and
    whether Aerodrome's v2-style oracle gives a short average at all.
    Security-critical: all of it.
@@ -187,7 +252,12 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    the **test instance** in dev with the **test key**, a role member only
    on testnet and fork Safes; the tracker's intent API, whose intents
    include opening, reloading and closing a range order (a reload cycle
-   is one MultiSend role call). The app key joins the trader role, with
+   is one MultiSend role call). The engine's exit ("close positions into
+   stablecoins") is such a batch of sales, signed by whichever trading
+   key is not suspended (ADR-002 D34). A paper order for a Safe account
+   is checked by simulating its role call with the paper totals applied
+   (ADR-002 D38; how the totals are overridden in the simulation is
+   settled here). The app key joins the trader role, with
    the weekly gas allowance it draws itself. The event catalogue the
    tracker's monitoring job reads (both Delays' `TransactionAdded`,
    Roles' executions, the registry's and the guard's events, the
@@ -212,8 +282,14 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    action; a CCTP deposit through the guard from a Base Sepolia Safe, the
    recipient pinned by it and the allowance debited, credited to the
    Safe, the forwarder hook from Base confirmed; an API wallet approved
-   through CoreWriter by two keys, then trading through it under the
-   signer's order policy and loss counter; a class transfer and a send
+   through CoreWriter by the home key through the agent Delay (ADR-002
+   D28: the entry waits its cooldown, an away key skips one, and any
+   other call queued there reverts when executed), the app's own agent
+   approved again by a role call, then trading through it under the
+   signer's order policy and loss counter; the freeze on Hyperliquid as
+   ADR-002 D34 has it (orders that could open or add are cancelled,
+   reduce-only ones stay resting, collateral under an open position
+   stays) and the exit as its own action; a class transfer and a send
    asset as role calls back to the HyperEVM Safe and a pinned CCTP burn
    to the Base Safe; every action confirmed through the precompiles, the
    node tracker's silent-failure report reproduced or ruled out; the
@@ -235,7 +311,7 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
    Security-critical: the policy, the deposit function, the signer's
    order policy.
 10. **Go-live in stages** (owner, 2026-11-12). **The audit** of the
-   guard, the registry, the approver and the bootstrap, its findings
+   guard, the registry, the approver, the bootstrap and the hold, its findings
    closed in the fork suite, before any real funds pass through them.
    **The source verified** on the explorers, so that Rabby, Pilot and the
    explorers decode the owner's own calls (owner, 2026-11-25: closed
@@ -261,8 +337,11 @@ quote and fallback mechanics per pool kind; a v3-style pool's history
 judged by its slot count, with what a one-slot pool answers and when
 (D10); the bootstrap construction;
 the CoreWriter asset ids; whether a Ledger will sign an arbitrary
-delegation; the Chainlink feed addresses, update rules and sequencer feed
-on Robinhood Chain; and the measurement in the quant-research repository
+delegation; the guard's adapter reading each Chainlink feed on a fork
+(the addresses, heartbeats and thresholds were read on 2026-12-23, and
+Robinhood Chain has no sequencer-uptime feed: ADR-002 D37); the hold, the
+suspension per key, the one-key reference removal and the stablecoin
+conversion, each with the fork tests its decision lists; and the measurement in the quant-research repository
 that confirms the bands and averaging periods.
 
 After phase 10, in this repository: the custody slice that signs only

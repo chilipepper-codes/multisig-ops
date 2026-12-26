@@ -9,6 +9,10 @@
 // number per chain in the configuration. Past it a way out is refused, still
 // without the ledger, the chain or a price.
 //
+// A later rule keeps to the same dependencies (owner, 2026-12-10): an
+// approval reset is a way out only for a spender the configuration knows
+// (test/ways-out.test.ts); the resets here are for known spenders.
+//
 // Every way out of section 6's first table is tried against every ledger
 // state below (a spent budget included), with the chain's reads failing (the
 // nonce and every call the quote makes), with every policy this release
@@ -30,7 +34,7 @@ import {
   WAYS_OUT,
 } from "../src/ledger/records.js";
 import { WAY_OUT_RECORD_BUDGET_MS } from "../src/ledger/way-out-record.js";
-import { BUDGETS, budgetId, encodeBudget } from "../src/ledger/budget-record.js";
+import { BUDGETS, budgetId, encodeBudget, OPEN } from "../src/ledger/budget-record.js";
 import { transactionContentHash } from "../src/intent.js";
 import type { AccountPolicy } from "../src/policy/policy.js";
 import { refuse } from "../src/refusal.js";
@@ -75,7 +79,7 @@ const ledgerStates: Record<string, (h: Harness, nonce: number) => void> = {
     }
   },
   "a budget spent to its last micro-dollar": (h) => {
-    h.store.put(BUDGETS, budgetId(WALLET, CHAIN), encodeBudget([{ attemptId: "spent", at: NOW.toISOString(), microDollars: 10n ** 15n }]));
+    h.store.put(BUDGETS, budgetId(WALLET, CHAIN), encodeBudget([{ attemptId: "spent", at: NOW.toISOString(), microDollars: 10n ** 15n, outcome: OPEN }]));
   },
   "a budget record that cannot be read": (h) => {
     h.store.put(BUDGETS, budgetId(WALLET, CHAIN), { debits: "not json" });

@@ -16,11 +16,16 @@
 //   Aerodrome         token.approve(router, amountIn).
 //
 // A swap that spends the native coin takes no approval.
+//
+// No approval of zero is signed here: the spender built here is a listed
+// router or its Permit2, so an approval of zero is a way out, and a way out is
+// refused inside a bundle (service.ts); to any other spender it is refused
+// before the trade rules (ways-out.ts).
 
-import { encodeFunctionData, parseAbi, type Address, type Hex } from "viem";
+import { decodeFunctionData, encodeFunctionData, parseAbi, type Address, type Hex } from "viem";
 import type { Intent } from "../intent.js";
 import type { SwapReading } from "../templates/swap-reading.js";
-import { NATIVE, type RouterConfig } from "../trade-config.js";
+import { NATIVE, type RouterConfig, type TradeConfig } from "../trade-config.js";
 
 const ERC20_APPROVE = parseAbi(["function approve(address spender, uint256 amount) returns (bool)"]);
 const PERMIT2_APPROVE = parseAbi([
@@ -63,6 +68,37 @@ export function approvalsMatch(sent: readonly Intent[], expected: readonly Expec
     const call = expected[i] as ExpectedCall;
     return intent.to === call.to && intent.data.toLowerCase() === call.data.toLowerCase() && intent.value === 0n;
   });
+}
+
+/**
+ * Whether an approval this signer built before is still one this
+ * configuration would build: a token's approval to a listed Aerodrome router
+ * or to the Permit2 a listed Universal Router names, or that Permit2's
+ * approval to its router. It is asked when an approval the ledger holds is
+ * replaced on its own, without the policy (service.ts): the record proves the
+ * approval was validated with a swap once, and this proves its spender has not
+ * been taken off the list since. It reads the call and the configuration only.
+ * The token is not looked at: a swap's token in need not be listed.
+ */
+export function approvalStillListed(call: ExpectedCall, trade: TradeConfig): boolean {
+  const same = (a: Address, b: Address) => a.toLowerCase() === b.toLowerCase();
+  for (const router of trade.routers) {
+    if (router.template !== "universal-router-2.1.2" || !same(router.permit2, call.to)) continue;
+    const spender = decodedArgument(PERMIT2_APPROVE, call.data, 1);
+    if (spender !== undefined && same(spender, router.address)) return true;
+  }
+  const spender = decodedArgument(ERC20_APPROVE, call.data, 0);
+  if (spender === undefined) return false;
+  return trade.routers.some((router) => same(router.template === "aerodrome-router" ? router.address : router.permit2, spender));
+}
+
+/** One address argument of a call to the abi's one function; undefined when the calldata is not that call. */
+function decodedArgument(abi: typeof ERC20_APPROVE | typeof PERMIT2_APPROVE, data: Hex, index: number): Address | undefined {
+  try {
+    return (decodeFunctionData({ abi, data }).args as readonly unknown[])[index] as Address;
+  } catch {
+    return undefined;
+  }
 }
 
 function erc20Approve(spender: Address, amount: bigint): Hex {

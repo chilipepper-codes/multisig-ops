@@ -5,7 +5,7 @@ import { parseTransaction, recoverTransactionAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import { unsignedTransaction, type Intent } from "../src/intent.js";
-import { ATTEMPT_INDEX, attemptIndexId, CONTENT_INDEX, contentIndexId, decodeClaim, encodeClaim, NONCE_CLAIMS, nonceClaimId, claimFromIntent } from "../src/ledger/records.js";
+import { ATTEMPT_INDEX, attemptIndexId, CONTENT_INDEX, contentIndexId, decodeClaim, encodeClaim, NONCE_CLAIMS, nonceClaimId, claimFromIntent, withSigned } from "../src/ledger/records.js";
 import type { Signed } from "../src/service.js";
 import { transactionContentHash } from "../src/intent.js";
 import { ANVIL_KEY_0 } from "./support/anvil.js";
@@ -102,7 +102,7 @@ describe("the claim is written before the key is asked", () => {
     h.store.commit = (writes) => {
       commits += 1;
       if (commits === 2) {
-        h.store.put(NONCE_CLAIMS, id, encodeClaim({ ...claimFromIntent(intent, "t"), signed: storedByTheOther }));
+        h.store.put(NONCE_CLAIMS, id, encodeClaim(withSigned(claimFromIntent(intent, "t"), storedByTheOther)));
       }
       return original(writes);
     };
@@ -145,6 +145,43 @@ describe("a replacement", () => {
     expect(h.key.signCalls).toBe(2);
   });
 
+  it("keeps the hash of every transaction signed at the nonce, oldest first (2026-12-15)", async () => {
+    const h = await harness(testPolicy());
+    const first = await sign(h, [trade()]);
+    expect(record(h, 7)?.signedHashes).toEqual([first.transactions[0]?.hash]);
+    const second = await sign(h, [trade(higher)]);
+    const third = await sign(h, [trade({ maxFeePerGas: 4_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n })]);
+    const hashes = [first, second, third].map((result) => result.transactions[0]?.hash);
+    expect(new Set(hashes).size).toBe(3);
+    expect(record(h, 7)?.signedHashes).toEqual(hashes);
+    expect(record(h, 7)?.signed?.hash).toBe(hashes[2]);
+    // The same intent again adds nothing.
+    await sign(h, [trade({ maxFeePerGas: 4_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n })]);
+    expect(record(h, 7)?.signedHashes).toEqual(hashes);
+  });
+
+  it("keeps the earlier hashes while a replacement is claimed and not yet signed", async () => {
+    const h = await harness(testPolicy());
+    const first = await sign(h, [trade()]);
+    h.key.mode = "fails";
+    expect(await h.service.sign([trade(higher)])).toMatchObject({ rule: "key-unavailable" });
+    expect(record(h, 7)).toMatchObject({ signed: undefined, signedHashes: [first.transactions[0]?.hash] });
+    h.key.mode = "low-s";
+    const second = await sign(h, [trade(higher)]);
+    expect(record(h, 7)?.signedHashes).toEqual([first.transactions[0]?.hash, second.transactions[0]?.hash]);
+  });
+
+  it("replaces a record written before the list existed, keeping its one hash", async () => {
+    const h = await harness(testPolicy());
+    const first = await sign(h, [trade()]);
+    const id = nonceClaimId(WALLET, CHAIN, 7);
+    const current = h.store.documents.get(`${NONCE_CLAIMS}/${id}`)?.data ?? {};
+    h.store.put(NONCE_CLAIMS, id, Object.fromEntries(Object.entries(current).filter(([field]) => field !== "signedHashes")));
+    expect(record(h, 7)?.signedHashes).toEqual([first.transactions[0]?.hash]);
+    const second = await sign(h, [trade(higher)]);
+    expect(record(h, 7)?.signedHashes).toEqual([first.transactions[0]?.hash, second.transactions[0]?.hash]);
+  });
+
   it("is refused when the priority fee alone is not higher, or the gas limit changes", async () => {
     const h = await harness(testPolicy());
     await sign(h, [trade()]);
@@ -154,15 +191,35 @@ describe("a replacement", () => {
     expect(await h.service.sign([trade({ ...higher, to: WALLET })])).toMatchObject({ rule: "replacement-changes-transaction" });
   });
 
-  it("is made one transaction at a time: a bundle with a replacement in it is refused", async () => {
+  it("in a bundle, is made per transaction: an entry as it was with one raised is a replacement, and the swap alone is too", async () => {
+    // Changed with the bundle replacement (ADR-003 section 5, "In a bundle
+    // each transaction is replaced on its own"): this bundle was refused
+    // `bundle-nonce-already-claimed` before.
+    const h = await harness(testPolicy());
+    const bundle = [trade({ attemptId: "approve", data: "0x01" }), trade({ attemptId: "swap", nonce: 8, data: "0x02" })];
+    const first = await sign(h, bundle);
+    const again = await sign(h, [bundle[0] as Intent, { ...(bundle[1] as Intent), ...higher }]);
+    expect(again.transactions[0]).toEqual(first.transactions[0]);
+    expect(again.transactions[1]?.hash).not.toBe(first.transactions[1]?.hash);
+    expect(h.key.signCalls).toBe(3);
+    // Replacing the swap alone does not need the approval again.
+    const fees = { maxFeePerGas: 4_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n };
+    expect((await sign(h, [{ ...(bundle[1] as Intent), ...fees }])).transactions).toHaveLength(1);
+  });
+
+  it("in a bundle, is refused whole when a held nonce is another attempt's, or when some nonces are held and some free", async () => {
     const h = await harness(testPolicy());
     const bundle = [trade({ attemptId: "approve", data: "0x01" }), trade({ attemptId: "swap", nonce: 8, data: "0x02" })];
     await sign(h, bundle);
-    expect(await h.service.sign([bundle[0] as Intent, { ...(bundle[1] as Intent), ...higher }])).toMatchObject({
+    const before = JSON.stringify([...h.store.documents.entries()]);
+    expect(await h.service.sign([{ ...(bundle[0] as Intent), ...higher }, { ...(bundle[1] as Intent), ...higher, attemptId: "other" }])).toMatchObject({
       rule: "bundle-nonce-already-claimed",
     });
-    // Replacing the swap alone does not need the approval again.
-    expect((await sign(h, [{ ...(bundle[1] as Intent), ...higher }])).transactions).toHaveLength(1);
+    expect(await h.service.sign([{ ...(bundle[1] as Intent), ...higher }, trade({ attemptId: "next", nonce: 9, data: "0x03" })])).toMatchObject({
+      rule: "bundle-nonce-already-claimed",
+    });
+    expect(JSON.stringify([...h.store.documents.entries()])).toBe(before);
+    expect(h.key.signCalls).toBe(2);
   });
 
   it("is refused when the record changed since it was read", async () => {

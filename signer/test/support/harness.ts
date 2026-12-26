@@ -9,7 +9,7 @@ import type { AccountPolicy } from "../../src/policy/policy.js";
 import type { SignerService } from "../../src/service.js";
 import { start } from "../../src/start.js";
 import { ANVIL_KEY_0, ANVIL_KEY_2 } from "./anvil.js";
-import { FakeChain, FakeChainCaller, fakeCallers, ENGINE } from "./fakes.js";
+import { FakeChain, FakeChainCaller, FakeReceipts, fakeCallers, ENGINE } from "./fakes.js";
 import { FakeKey } from "./fake-key.js";
 import {
   AERO_FACTORY,
@@ -34,6 +34,7 @@ import {
   WALLET,
   WAY_OUT_FEE_CEILING,
   WAY_OUT_GAS_CAP,
+  REVOKE_ONLY_SPENDER,
   WETH,
   WETH_USDC_PAIR,
 } from "./intents.js";
@@ -103,6 +104,7 @@ export function testConfigJson(): Record<string, unknown> {
             name: "anvil",
             destinations: [DESTINATION],
             ...FEE_BOUNDS,
+            revokeOnlySpenders: [REVOKE_ONLY_SPENDER],
             ...tradeConfigJson(),
             nodeEndpointSecret: "signer-node-anvil",
           },
@@ -111,6 +113,8 @@ export function testConfigJson(): Record<string, unknown> {
             name: "base",
             destinations: [],
             ...FEE_BOUNDS,
+            // No router here: ROUTER is kept for revoking only, so its approvals can still be reset.
+            revokeOnlySpenders: [ROUTER],
             ...NO_TRADING,
             nodeEndpointSecret: "signer-node-base",
           },
@@ -139,27 +143,37 @@ export interface Harness {
   readonly chain: FakeChain;
   /** The quote's reads; a fresh one answers the configured pools (fakes.ts). */
   readonly caller: FakeChainCaller;
+  /** The receipts a reverted buy's credit reads; none is known until a test sets it. */
+  readonly receipts: FakeReceipts;
   readonly logger: RecordingLogger;
   readonly server: Server;
+  /** The service's clock: NOW until a test moves it. */
+  readonly clock: { now: Date };
 }
 
-export async function harness(policy?: AccountPolicy): Promise<Harness> {
+/**
+ * A fresh instance; pass `store` to start a new service on an existing ledger, as after a restart,
+ * and `config` when that restart is on a changed configuration.
+ */
+export async function harness(policy?: AccountPolicy, store: MemoryStore = new MemoryStore(), config: SignerConfig = TEST_CONFIG): Promise<Harness> {
   const key = new FakeKey(ANVIL_KEY_0, ANVIL_KEY_2);
-  const store = new MemoryStore();
+  const clock = { now: NOW };
   const chain = new FakeChain();
   const caller = new FakeChainCaller();
+  const receipts = new FakeReceipts();
   const logger = new RecordingLogger();
   const { service, server } = await start({
-    config: TEST_CONFIG,
+    config,
     keyFor: () => key,
     ledgerStore: store,
     chainNonces: chain,
     chainCaller: caller,
+    chainReceipts: receipts,
     callers: fakeCallers,
     logger,
     ...(policy === undefined ? {} : { policyFor: () => policy }),
-    now: () => NOW,
+    now: () => clock.now,
   });
-  return { service, key, store, chain, caller, logger, server };
+  return { service, key, store, chain, caller, receipts, logger, server, clock };
 }
 

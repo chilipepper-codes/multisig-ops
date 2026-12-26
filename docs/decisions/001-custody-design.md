@@ -11,7 +11,7 @@ three owner keys, 3 of 3 direct and 2 of 3 through the Delay, a wide
 band on sales, the whitelisting attack accepted at a three-day cooldown (both
 Delays configurable, three days by default), a pause flag; decided 2026-11-05 (owner): the Safe is the Hyperliquid
 account, validated on testnet before live funds, the native multi-sig out; amended 2026-11-12 (owner): a weekly gas allowance for the app key as a Roles allowance, the Safes created at their final thresholds from a published setup plan with all three keys at hand, the app's Safe-level simulation before every signature; amended 2026-11-25 (owner) after the security review recorded in [ADR-002](002-security-review.md): the swap floor with its fallback, one-sided bands by depth against a short average, the price-feed check, the loss lock and the measured book in place of the whitelisted notional, references that add and never replace, the factory list, weak references, the one-key veto and pause, the bootstrap contract and the verifier page, the live key and signer in their own project; nothing built yet. Solana is
-**proposed**, not decided (last section). Every "verify" line below is a
+**proposed**, not decided (last section). Amended 2026-12-23 (owner, ADR-002 D30 to D39): the one-key skip on the main Delay becomes a 30-day hold invoked once, with a two-key drop; the pause becomes a suspension per trading key, with the exit a separate action; a reference is removed by the home key through the whitelisting Delay when another strong one remains; stablecoin conversions stay open under the loss lock at Chainlink's prices; the trading wallet meets the guard's trading checks through the signer. None of these is built: `docs/roadmap.md` says which phase builds each. Every "verify" line below is a
 testnet or fork step that precedes real funds.
 
 ## Context
@@ -111,7 +111,7 @@ session notes):
   bullets; its approvals are the approver module's and need no role
   call); closing a range position on the position manager with the
   proceeds pinned to the Safe; the registry's narrowing calls (removing a
-  token, lowering a limit, tightening a band, setting the pause); on
+  token, lowering a limit, tightening a band, suspending a trading key); on
   HyperEVM, the CoreWriter actions the Hyperliquid section lists, each
   scoped by its whole payload, with no order action and no `depositFor`
   (amended 2026-11-25, ADR-002 D15); and the app key's gas, a native
@@ -125,10 +125,16 @@ session notes):
   own allowance since 2026-11-25, ADR-002 D14). **Three smaller roles sit
   beside it** (amended 2026-11-25): the home key's own role
   (`withdrawAllowance`, adding a reference, extending the Kraken token
-  list, and skipping entries on the whitelisting Delay); the **veto
+  list, removing a reference where another strong one remains, and
+  skipping entries on the whitelisting Delay); the **veto
   role**, whose members are the vault key and the third key, scoped to
-  skipping entries on both Delays (ADR-002 D16); and the **pause role**,
-  the same two keys, scoped to the registry's pause (ADR-002 D18). The
+  skipping entries on the whitelisting Delay and the agent Delay and to
+  invoking the emergency hold on the main Delay, once (ADR-002 D16,
+  amended 2026-12-23 by D31: it no longer skips on the main Delay); the
+  **drop role**, whose one member is the 2-of-3 Safe, scoped to skipping
+  entries on the main Delay (D31); and the **pause role**,
+  the vault key and the third key, scoped to the registry's suspensions
+  (ADR-002 D18, D34). The
   token set, the per-pool parameters and the limits are the registry's,
   not Roles conditions
   (amended 2026-11-05: Roles scopes calls per target address and cannot
@@ -200,8 +206,13 @@ session notes):
     measurement in the quant-research repository; the owner confirmed the
     bands on 2026-12-01 (ADR-002 D3), and the periods stand.
     What the band costs the owner: a sale waits when the price is more
-    than the band under the short average, for at most the averaging
-    period, and one trade's own price impact is capped at the band, so a
+    than the band under the short average. The wait is at most the
+    averaging period once the price has stopped falling; it lasts longer
+    while the price keeps falling by more than the band inside each
+    period, or while the order's own slices push the pool (qualified
+    2026-12-23, ADR-002 D35: the periods stay, no key can bypass the
+    check, and the engine resizes and retries a waiting sale). One
+    trade's own price impact is capped at the band, so a
     larger dump is split. The band has no memory: each trade is judged
     alone, against an average that already holds the trades before it, so
     an order sliced over minutes or hours meets the band slice by slice;
@@ -246,10 +257,12 @@ session notes):
     remove the band for majors: on 2025-10-10 the Ethereum pools sat 5 to
     10% under the feed for about 20 minutes, and trades execute at the
     pool's price (ADR-002, Measurements). On Robinhood Chain the feeds
-    are Chainlink's, one per stock token on a 24/5 basis (read from search
-    summaries only; the addresses, update rules and sequencer feed are to
-    verify), so nights, weekends and corporate-action pauses fall back by
-    themselves.
+    are Chainlink's, one per stock token on a 24/5 basis, so nights,
+    weekends and corporate-action pauses fall back by themselves. Their
+    proxies are published by Chainlink and answer on chain (read
+    2026-12-23; "Chainlink feeds" below); Chainlink publishes no
+    sequencer-uptime feed for that chain, and the guard's adapter
+    reading each feed is still to run on a fork.
   - **References: chosen at whitelisting, added by re-pointing, never
     replaced** (owner, 2026-11-10 and 2026-11-11; amended 2026-11-25,
     ADR-002 D7 and D8). The reference pool is chosen at whitelisting, by
@@ -276,7 +289,21 @@ session notes):
     the home key alone, after a delay that is a per-chain parameter, one
     hour by default, with the same checks made on chain when it activates,
     and no continuity check against the older reference's price. Removing
-    a reference takes two keys through the Delay. Checks use the strictest
+    a reference takes two keys through the Delay, with one exception
+    (owner, 2026-12-23, ADR-002 D36): **the home key alone removes one,
+    through the whitelisting Delay, when another strong reference
+    remains.** The registry checks the condition when the entry executes:
+    a reference is left that is a full one (a pool with a price history,
+    not weak and not sale-only), from a listed factory, answering for a
+    full averaging period, active itself for at least the whitelisting
+    cooldown, and deep (by time-weighted depth measured then) if the
+    token has a deep reference today; and the token's band setting does
+    not loosen. Otherwise the entry reverts and the removal stays two
+    keys through the main Delay. The removal waits the whitelisting
+    cooldown, alerts when queued, and either away key or the home key can
+    skip it. What it leaves open: the reference that remains can be
+    thinned afterwards by whoever funded it (the value-at-risk table's
+    row). Checks use the strictest
     of the deep references. When no reference is deep, a sale is still
     checked against the deepest one at the wide band, so a whitelisted
     token is never sold on the caller's minimum alone, and a buy counts
@@ -586,12 +613,16 @@ session notes):
       the bridges with their token-and-chain mapping and destination
       chains, the position managers, the trusted feed networks, the
       reserve set (the stablecoins and WETH), the stablecoin list for the
-      allowance withdrawal, the Kraken address and token list, and the
-      role keys the direct-sender rule accepts;
+      allowance withdrawal, the Kraken address and token list, the
+      role keys the direct-sender rule accepts, each with its suspended
+      flag (D34), and for each listed stablecoin its Chainlink feed with
+      the age that feed may have, and the chain's sequencer-uptime feed
+      where one exists (D37);
     - **the parameters:** per tier and per pool, the sale and buy bands,
       the averaging period, the depth multiple, the absolute floor, the
       pricing path, the threshold between tiers, the floor's tolerance,
-      the feed tolerance and agreement margin, the per-bridge fee cap,
+      the feed tolerance and agreement margin, the conversion tolerance
+      (D37), the per-bridge fee cap,
       each with a default applied at whitelisting; the defaults are set
       when the registry is deployed with the Safe;
     - **the limits and their counters**, rolling windows kept as hourly
@@ -603,10 +634,17 @@ session notes):
       with every non-whitelisted buy and every `withdrawAllowance`; the
       Hyperliquid deposit allowance; the Kraken allowance; the bridge-fee
       budget. Counters value the token given up, not the one received;
-    - **the pause flag.**
+    - **the suspended flags**, one per trading key (2026-12-23, ADR-002
+      D34; it was one pause flag, which is now both flags set).
 
     **The loss lock replaces the whitelisted-path notional** (owner's
-    idea, 2026-11-25, ADR-002 D5). The registry sums each swap's shortfall
+    idea, 2026-11-25, ADR-002 D5). **What it is for** (owner, 2026-12-23,
+    ADR-002 D32): it bounds what someone holding a trading key can
+    extract through trades, by sandwiching the Safe's swaps or by
+    executing them on purpose at bad prices. It counts execution
+    shortfalls against reference prices. A market that falls counts
+    nothing, the lock sells nothing, and no drawdown threshold liquidates
+    anything. The registry sums each swap's shortfall
     against the reference (value given minus value received, both at
     reference prices, when positive) over a rolling 3-day window. The
     percentage is 10% by default, and a buy that would take the total
@@ -618,8 +656,9 @@ session notes):
     count; there is no credit for good trades. When the total passes the
     owner's percentage of the chain's measured book, only moves toward
     safety are allowed until the window rolls: anything into a stablecoin,
-    a token into ETH; stablecoin-to-stablecoin swaps and buy-side range
-    opens shut too (accepted by the owner, 2026-11-26). Sales stay
+    a token into ETH; buy-side range opens shut too (accepted by the
+    owner, 2026-11-26), and so do stablecoin-to-stablecoin swaps, except
+    the protected conversion of the next paragraph. Sales stay
     possible within the band, and a trip emits an event. The percentage is
     per chain, with a small dollar minimum so a tiny book does not lock on
     dust. The **measured book** is a stored total: it goes down by itself
@@ -641,28 +680,96 @@ session notes):
     is not an exit, and honest trading has no buy limit until it is losing
     money.
 
+    **What the lock bounds, in one window** (ADR-002 D32; this replaces
+    the shorthand "one lap per window"). On tokens with a full
+    reference: buys cost at most the percentage of the measured book,
+    since each counts its shortfall and the buy that would cross the
+    percentage reverts; sales are never refused by the lock, and each
+    can lose up to its sale band against the short average (10% deep,
+    30% thin), once per holding. So the worst case in three days is the
+    percentage plus the sale band on what is then sold, about 19% of the
+    book at the defaults on deep tokens (ADR-002, Measurements). The
+    sales count too, so no buy passes afterwards until those losses are
+    three days old; the same is then possible again on what is left,
+    for as long as the key is neither suspended nor replaced. Outside
+    that accounting: a weak-reference token's swaps count no shortfall
+    and have no band (the live quote for their own size is the check),
+    so the lock does not see a pushed weak-reference pool, which the
+    weak-reference buy limit bounds instead; a token that is not listed
+    is bounded by the degen allowance; and a reference that has died
+    checks against a stale price until a live one is added.
+
+    **A stablecoin conversion under a tripped lock** (owner, 2026-12-23,
+    ADR-002 D37). A swap from one listed stablecoin to another passes
+    while the lock is tripped when a trusted price says it is fair. The
+    price is Chainlink's USD feed for each of the two tokens, each
+    valued at its own feed and neither assumed to be one dollar: the
+    swap must return at least amount in, times the price of the token
+    given, divided by the price of the token received, less the
+    **conversion tolerance** (1% on Ethereum and Base, 1.5% on Robinhood
+    Chain; lowered by one key, raised by two through the Delay). A
+    price is trusted when both tokens have a feed assigned, each answer
+    is above zero and no older than its feed's heartbeat plus ten
+    minutes, the chain's sequencer-uptime feed (Base has one; Ethereum
+    needs none; Robinhood Chain has none published) reports the
+    sequencer up for at least an hour, and the rate the feeds give
+    agrees with the pair's reference pool, by its own short average,
+    within the agreement margin. The pool can only contradict the
+    feeds; it never sets the price. **With no trusted price the
+    conversion is refused**, with its reason: there is no fallback to
+    the pool's price, to an assumed dollar or to the band alone. What
+    is left then is a sale of the stablecoin into ETH, which the lock
+    never refuses, or waiting for the feed. Each conversion made under
+    a tripped lock counts its shortfall against the feed-priced value
+    in a total of its own over the same three days, and conversions
+    shut when that total would pass the tolerance times the measured
+    book: the whole book converts once at the worst price the tolerance
+    allows, and no more. So an owner leaves a depegging stablecoin at
+    what the market pays for it, and a thief converting back and forth
+    is stopped after the tolerance.
+
     **Who can change what** (amended 2026-11-25): narrowing is one key, at
     once, the app key included (removing a token, lowering a limit or a
-    percentage, tightening a band, setting the pause; the registry refuses
-    a value that is not narrower); the vault key and the third key can
-    also set the pause through the pause role; additions go through the
+    percentage, tightening a band, suspending a trading key; the registry
+    refuses a value that is not narrower); the vault key and the third
+    key can also suspend through the pause role; additions go through the
     whitelisting Delay by the home key alone (a token with its first
     reference, a factory, a router, a feed for a token), and a further
     reference by the home key after the one-hour timer; everything that
     widens (raising a limit or a percentage, widening a band or loosening
-    any parameter, removing a reference, changing a bridge, the reserve
+    any parameter, removing a reference where no other strong one remains,
+    changing a bridge, the reserve
     set, the stablecoin list, the trusted feed networks or the Kraken
-    address, clearing the pause) is two keys through the Delay. **Removing
+    address, clearing a suspension) is two keys through the Delay. **Removing
     a token stops buys only**: its references stay for sales, and deleting
     them takes two keys (ADR-002 D7: removal used to strip the backstop).
-    **The pause** (owner, 2026-11-05): setting it also sets the degen, the
+    **The freeze: a suspension per trading key** (owner, 2026-12-23,
+    ADR-002 D34; it was one pause for the whole Safe, owner, 2026-11-05).
+    The registry keeps a suspended flag beside each key of the
+    direct-sender list, and the guard refuses every call whose direct
+    sender is suspended: its swaps, range opens, bridges, deposits and
+    allowance withdrawals. The other key trades on, so a freeze of the
+    key in doubt does not stop the stops, the take-profits and the exits
+    the other key signs. A suspended key still closes ranges on the
+    position manager (a filled range must stay collectable; 2026-11-11)
+    and still makes the narrowing calls. **Suspending both keys is the
+    pause as it was**, "freeze the Safe": it also sets the degen, the
     Hyperliquid deposit and the Kraken allowances to zero (owner,
-    2026-11-13: a paused Safe shows the legible zero, so a thief with the
+    2026-11-13: a frozen Safe shows the legible zero, so a thief with the
     home key takes nothing further and a wrench attacker sees that nothing
-    moves), and the guard refuses every call but the range close while it
-    is set (a filled range must stay collectable; 2026-11-11); clearing
-    it, and raising the allowances again, is the owner's, two keys through
-    the Delay, in one entry. It is what bounds a compromised
+    moves), and the guard then refuses every call. Setting a suspension
+    is one key at once, any trader-role key or either away key; so a
+    compromised key can suspend the other one, which costs the owner
+    that key's trading for the delay and gains the attacker nothing.
+    Clearing one, and raising the allowances again, is the owner's, two
+    keys through the Delay, in one entry (the wait was weighed against
+    clearing with two keys at once on 2026-12-15, and kept: ADR-002 D29;
+    kept again on 2026-12-23). **Closing positions into stablecoins is
+    not part of a freeze.** It is an order of its own, signed by a key
+    that is not suspended; with both suspended no key can sell until the
+    suspension clears or three keys act, which is the residual the owner
+    keeps for the full freeze. The suspension is what bounds a
+    compromised
     app key the moment the owner notices, since removing a role member is
     a two-key change. **Who may call it** (ADR-002 D11): the registry
     accepts debits only from the guard, the guard acts only for its Safe,
@@ -677,9 +784,12 @@ session notes):
     registry and whose only module is the home Ledger's EOA. It reaches
     additions only: a token with its first reference and default
     parameters, a factory, a router, a feed for a token (amended
-    2026-11-25, ADR-002 D8). The Delay itself queues any call, so the
+    2026-11-25, ADR-002 D8), and since 2026-12-23 one removal: a
+    reference of a token that keeps another strong one (ADR-002 D36).
+    The Delay itself queues any call, so the
     registry enforces that what arrives through this queue is one of
-    those additions (ADR-002 D17). After the cooldown (**three days by
+    those entries, and for the removal that its condition holds at
+    execution (ADR-002 D17). After the cooldown (**three days by
     default**, the owner's number) anyone executes the entry. Loosening a
     pool's parameters or raising a limit is two-key, as is any other
     policy change: otherwise a coercer would queue "whitelist my token,
@@ -705,7 +815,7 @@ session notes):
     for nothing. **The whitelisting attack is accepted** (owner, 2026-11-05):
     whoever holds the home key can whitelist a coin of their own and, after the
     cooldown, buy it at the price their own pool reports, which shows no
-    loss to the loss lock. The cooldown, the one-key veto and the monitoring step
+    loss to the loss lock. The cooldown, the one-key skip on this queue and the monitoring step
     are the first answer; the **new-token buy limit** is the second
     (amended 2026-11-25, ADR-002 D6): buys of a token are capped per
     window for its first days after whitelisting, with the amount and the
@@ -852,7 +962,9 @@ session notes):
   execution-engine ADR.
 - **The owner path, decided 2026-11-05 (owner): three keys direct, two
   keys through the Delay; amended 2026-11-25: a one-key veto and a
-  one-key pause for the keys kept away from home.** The Delay modifier
+  one-key pause for the keys kept away from home; amended 2026-12-23:
+  on the main Delay the veto is a 30-day hold, once, and two keys
+  drop.** The Delay modifier
   delays only what reaches
   the Safe *through it as a module*; owners who sign directly are never
   delayed (Zodiac's own docs). With two keys alone there is no
@@ -865,7 +977,7 @@ session notes):
   - **Everyday, 2 of 3, delayed.** A second Safe holding no funds, the same
     three owners at threshold 2, is the module enabled on the funded
     Safe's Delay. Every non-role action — a withdrawal, a policy change, a
-    limit raised, the pause cleared — is queued by two keys, waits the
+    limit raised, a suspension cleared — is queued by two keys, waits the
     cooldown (configurable by the Delay's owner, so by all three keys;
     **three days by default**, owner, 2026-11-10), and anyone executes it
     after.
@@ -873,22 +985,54 @@ session notes):
     cooldown takes all three keys. A lost key leaves this path intact
     with the other two: they withdraw everything in one entry after the
     cooldown, or replace the lost key the same way.
-  - **The veto, one key, at once** (amended 2026-11-25, ADR-002 D16). The
-    vault key or the third key, alone, can skip queued entries on both
-    Delays, through a veto role scoped to that one call. As first written,
-    queueing took two keys and skipping three, and a Delay's queue is
-    strictly first-in-first-out, so a rescue entry could not overtake a
-    malicious one: an attacker who coerced two signatures and left with
-    the Ledger could not be stopped, and did not need to hold the owner
-    through the cooldown. The home key gets no veto on this queue, since a
-    thief holding it could veto the very entry that removes them (it may
-    drop entries on the whitelisting queue, which only narrows). A skip
+  - **The emergency hold, one key, once, for 30 days** (owner,
+    2026-12-23, ADR-002 D31; it replaces the one-key skip of 2026-11-25
+    on this queue). The vault key or the third key, alone, through the
+    veto role, invokes the hold on a chain. For 2,592,000 seconds from
+    that block's time nothing on that chain's main Delay executes: no
+    withdrawal, no key replacement, no module change, no limit raised,
+    no suspension cleared. Entries already queued stay queued; the hold
+    drops nothing and stops no clock, so an entry's cooldown and
+    expiration run during it, and an entry that expires is queued again
+    (the app proposes that three days before the hold ends). The hold
+    and the cooldown do not add: an entry executes when both have
+    passed. **Once is per Safe and chain.** Invoking sets a hold-used
+    bit, and while it is set no key invokes again: not the same key,
+    not the other away key, not a key that replaced one, not for a
+    later entry. **Only three keys clear the bit**, which also ends a
+    running hold. So replacing a key takes two keys and the delay, and
+    one key delays it by at most 30 days. The home key cannot invoke
+    it, since a thief holding that key could hold the entry that
+    removes them. **What it gives up, accepted by the owner:** two
+    compromised keys proceed after the hold and the cooldown, where
+    before the third key could refuse them for as long as its holder
+    kept watch. The 30 days are for the owner to act with three keys if
+    they still hold them, or to get help.
+    **The hold is a small contract of ours** between the main Delay and
+    the Safe (Zodiac's Delay has no hold): it is the module enabled on
+    the Safe and the Delay's target, forwards a call to the Safe only
+    from that Delay and only while no hold runs, takes `invoke` only
+    from the Safe (which the veto role reaches), and takes `clear` with
+    three owner signatures checked by the Safe's own `checkNSignatures`.
+    A held execution reverts and the Delay keeps the entry. No owner,
+    no upgrade. It is a module of the funded Safe, so it is in the
+    audit, the Safe is born with it through the bootstrap, and the
+    verifier page checks it.
+  - **The drop, two keys, at once** (ADR-002 D31). The 2-of-3 Safe
+    skips entries on the main Delay through the drop role, without
+    waiting. It answers the case the one-key skip was written for, an
+    attacker who coerced two signatures and left with the Ledger: the
+    owner still holds two keys and drops the entry. A Delay's queue is
+    strictly first-in-first-out, so a rescue entry cannot overtake a
+    malicious one; it has to be dropped. A skip
     drops everything up to and including the chosen entry; there is no
     editing in place. Both Delays carry an **expiration**, so an entry
     that fails at execution cannot block the queue for good.
-  - **The pause, one key, at once** (amended 2026-11-25, ADR-002 D18).
-    The vault key and the third key may set the registry's pause, per
-    chain, through a pause role, as either trader-role member can. If an
+  - **The freeze, one key, at once** (amended 2026-11-25, ADR-002 D18;
+    per trading key since 2026-12-23, D34).
+    The vault key and the third key may suspend either trading key or
+    both, per chain, through a pause role, as either trader-role member
+    can. If an
     attacker leaves with the Ledger and the cloud account, both
     trader-role members are theirs, and without this the owner had no
     immediate off switch.
@@ -896,11 +1040,13 @@ session notes):
     D20, withdrawing the reviewer's off-site requirement). Where the keys
     and their backups are kept is the owner's key management. The design
     relies only on this: any two keys recover after the delay, and one
-    key alone can pause and veto but cannot move funds or evict anyone.
-  The third key is for emergencies only (the veto, the pause, the
+    key alone can freeze, hold the main queue once and skip on the
+    other two queues, but cannot move funds, evict anyone or prevent its
+    own replacement beyond the hold.
+  The third key is for emergencies only (the hold, the freeze, the
   break-glass, replacing a lost key), which fits keeping it in another
-  city (owner, 2026-11-25). Rehearse the skip and the expiration on a
-  fork. Role calls bypass the Delay by design.
+  city (owner, 2026-11-25). Rehearse the hold, the drop, the skip and
+  the expiration on a fork. Role calls bypass the Delay by design.
 - **Swaps go through the guard, on every chain, through any whitelisted
   router.** On Robinhood Chain that is Uniswap's Universal Router (v2, v3
   and v4 pools) and whatever aggregator covers the chain; on Base,
@@ -969,7 +1115,9 @@ session notes):
   thresholds; the exact module list; that each module proxy points at the
   canonical Roles and Delay; the Safe's singleton and fallback handler,
   and the absence of guards; the code hashes of the guard, registry,
-  approver and bootstrap; each Delay's owner, cooldown, expiration and
+  approver, bootstrap and hold; that the main Delay's target is the hold
+  and the hold's Delay and Safe are the expected ones, and whether the
+  hold-used bit is set; each Delay's owner, cooldown, expiration and
   modules; role members, and that the test key is not a member on a
   mainnet Safe; the registry's lists, pins and limits; every input the
   plan's hash does not cover; that no key has code on it; and that every
@@ -1022,9 +1170,13 @@ session notes):
   (action 1; the 2026-11-05 text left it open "if the owner wants the
   Safe itself to trade"): an order placed through CoreWriter is an EVM
   transaction the signer's Hyperliquid order policy never sees. Add API
-  wallet (action 9), set abstraction (16) and anything
+  wallet (action 9) is allowed to it for one address and one name, the
+  app's own agent, both pinned (amended 2026-12-15, ADR-002 D28); for any
+  other agent it goes through the agent Delay below. Set abstraction
+  (16) and anything
   else is two-key through the Delay. The must-fail list for this policy:
-  spot send (6), vault transfer (2), add API wallet (9), approve builder
+  spot send (6), vault transfer (2), add API wallet (9) for another
+  address or under another name, approve builder
   fee (12), send asset to another destination, a limit order (1), a
   payload with trailing data, a payload with another version byte. The
   Hyperliquid side therefore needs
@@ -1036,8 +1188,20 @@ session notes):
   the caller. Trading through CoreWriter under an on-chain list of liquid
   perps, so that the chain enforces the market list, is a roadmap idea at
   the back of the list.
-- **Trading is by API wallets**, approved through CoreWriter by two keys:
-  the owner's own agent and the app's KMS key. API wallets cannot
+- **The agent Delay** (owner, 2026-12-15; ADR-002 D28): a second Delay
+  on HyperEVM, on the whitelisting Delay's terms (the home Ledger its
+  only module, the same cooldown, the funded Safe its owner, a skip by
+  the home key or by either away key, an alert when an entry is queued).
+  Its target is the Roles modifier, where it holds one role whose only
+  permission is the add-API-wallet action. So the home key alone can
+  approve an agent, after the cooldown, and can queue nothing else
+  there. It adds no code of ours: a stock Delay and one more role. To
+  prove on a fork with its own must-fail list (phase 9).
+- **Trading is by API wallets**, approved through CoreWriter: the
+  owner's own agent, by the home key through the agent Delay, and the
+  app's KMS key, set up with the policy and renewed by the app itself
+  (amended 2026-12-15, ADR-002 D28; every approval was two keys through
+  the Delay). API wallets cannot
   withdraw by Hyperliquid's own rules; the engine signs orders with the
   KMS key off-chain exactly as before. Three facts bind the owner's agent
   (researched 2026-11-12): an agent is only a signer, and every read needs
@@ -1049,7 +1213,8 @@ session notes):
   Hyperliquid's own frontend uses, approving a new unnamed agent
   deregisters the previous one, and agents expire, so the CoreWriter
   approval is redone on a schedule and carries a name where the interface
-  allows. Which interface the owner trades in is a testnet question
+  allows: the app redoes its own, and the owner's is queued by the home
+  key a cooldown ahead of its expiry. Which interface the owner trades in is a testnet question
   (roadmap phase 9): Hyperliquid's own interfaces are built for an agent
   the master approves in the browser, which a Safe cannot sign, so each
   option has to be tried.
@@ -1082,11 +1247,19 @@ session notes):
 - **The pause does not reach Hyperliquid** (amended 2026-11-25, ADR-002
   D15). The registry's pause stops the guard on the EVM chains; nothing
   on HyperEVM reads it, and an approved API wallet keeps trading the
-  balance while the Safe is paused. Replacing an agent is two keys
-  through the Delay. So the app's stop-everything also cancels the open
-  orders and sends the free collateral back to the Safe, with the
-  transfers above, which a role key can send at once; what open
-  positions hold as margin stays until they are closed.
+  balance while the Safe is paused. An agent cannot be taken away at
+  once: a new one is the home key's after the agent Delay's cooldown.
+  So the app's freeze (ADR-002 D29) also acts on Hyperliquid, and since
+  2026-12-23 (ADR-002 D34) it does not cancel protection: it cancels the
+  open orders that could open or add to a position, **leaves every
+  reduce-only order resting** (a stop, a take-profit), and leaves the
+  collateral in place while a position is open, since pulling it would
+  bring the liquidation price closer. Collateral of an account with no
+  position goes back to the Safe, with the transfers above, which a role
+  key can send at once. **Closing the positions and returning all
+  collateral is the exit**, a separate action. None of this stops an
+  agent key that is itself stolen: for that the owner exits, or replaces
+  the agent.
 - **Exposure and failure modes, stated squarely.** The account's funds
   depend on CoreWriter accepting the Safe's actions and on the USDC link
   between HyperCore and HyperEVM (the system address and Circle's deposit
@@ -1198,16 +1371,26 @@ session notes):
   against a per-window budget. It is not sell-only (owner, 2026-11-26).
   The lists and the budget are the signer's own configuration, deployed
   by the owner. These checks are the guard's, mirrored off chain for this
-  one wallet; none of them applies to the Safe. No rule can strand the
+  one wallet; none of them applies to the Safe. **That lighter policy is
+  superseded** (owner, 2026-12-23, ADR-002 D30): the wallet is to meet
+  the same trading checks as the Safe does through the guard, applied
+  by the signer when it signs (the floor and the band against the short
+  average, the feed check, the tiers and weak references, the loss lock
+  and its measured book, the buy limits, the allowance, the freeze),
+  with the differences between a check at signing and a check inside
+  the transaction listed and resolved in ADR-002 D30 and ADR-003
+  section 6. The lighter policy is what is built and stays in force
+  until build phase 2b replaces it. No rule can strand the
   wallet's funds: a transfer of any token to a listed destination is
   always signed, whatever the state of the lists, the quote and the
-  budget, and the owner's own cloud identity can sign with the key
+  budget, within a fee bound of its own (ADR-003 section 5),
+  and the owner's own cloud identity can sign with the key
   directly, without the service (ADR-002 D26). This wallet's key is the
   one key with a seed: it is made in the owner's browser at creation,
   shown once to be written down, and imported into the HSM, so the wallet
   outlives the cloud account (owner, 2026-11-26 and 2026-11-27). How the signer is built, and what that added to these rules
-  on 2026-12-10 (the refusal of a token against a token, the stuck-transaction rule, the wallet created in the app and what that
-  accepts), is ADR-003 and ADR-002 D26's amendment. Its EVM-side checks of the first draft (an allowlist, caps, a
+  on 2026-12-10 (the refusal of a listed token against anything but its pool's other asset, the stuck-transaction rule, the fee bound per transaction with no count of transactions, the approval reset for known spenders only, the wallet created in the app and what that
+  accepts), and on 2026-12-15 (an unlisted token signed against another, a reverted buy's budget given back), is ADR-003 and ADR-002 D26's amendment and D27. Its EVM-side checks of the first draft (an allowlist, caps, a
   price check) duplicated Roles, the registry's limits and the guard's
   checks and are dropped: on EVM the chain is the policy. What it keeps,
   because nothing else can do it: **never send twice**, one nonce per
@@ -1284,6 +1467,22 @@ session notes):
   any caller but the guard; a skip on the main Delay by the home key; a
   whitelisting-Delay entry that is not an addition; and the CoreWriter
   cases of the Hyperliquid section.
+  The decisions of 2026-12-23 added (ADR-002 D31, D34, D36, D37): a skip
+  on the main Delay by one key, whichever; an execution on the main
+  Delay while the hold runs; a second `invoke` of the hold while the
+  hold-used bit is set, by either away key, after a key replacement and
+  after a new entry; `invoke` by the home key or the app key; `clear`
+  with fewer than three owner signatures, or with signatures for
+  another chain or an earlier counter; a call to the Safe through the
+  hold from any caller but the Delay; any guard call by a suspended
+  key; a suspension cleared by one key; a reference removed by the home
+  key at once, or through the whitelisting Delay when the one that
+  remains is weak, sale-only, shallower than the token's tier, from an
+  unlisted factory, younger than the cooldown, or the last; a
+  stablecoin conversion under a tripped lock with a feed missing, stale,
+  at zero or disagreeing with the pool, with the sequencer reported
+  down or up for under an hour, below the feed-implied rate less the
+  tolerance, or past the conversion total.
   **The swap path is not exposed to a field left open** (checked
   2026-11-16 against the ParaSwap `executor` drain; amended 2026-11-25):
   the role allows no
@@ -1304,7 +1503,9 @@ session notes):
   the NFT's transfers and approvals refused; every CoreWriter action by
   whole payload, its version byte and action id checked and every
   destination field pinned; the registry's narrowing calls; the Delays'
-  execute and, for the veto role, their skip; the gas transfer, a pinned
+  execute; for the veto role, the skip on the whitelisting and agent
+  Delays and the hold's `invoke`; for the drop role, the main Delay's
+  skip; the gas transfer, a pinned
   target with empty calldata. Circle's `depositFor` on HyperEVM is no
   longer one of them (ADR-002 D15).
   Any new direct role call enters the policy with its full parameter list
@@ -1312,6 +1513,42 @@ session notes):
 - Build on Roles 2.1.1 and Delay 1.1.1 with the current unwrapper; migrate to
   v3 only after it has been in production elsewhere. Subscribe to Zodiac's
   security page.
+
+### Chainlink feeds (read 2026-12-23)
+
+The feeds the protected stablecoin conversion uses (ADR-002 D37), from
+Chainlink's own address page, each proxy then read on chain: its
+description, eight decimals, a current answer and the gaps between its
+last six rounds. Observed gaps ran up to about 100 seconds over the
+published heartbeat, which is why the registry stores a maximum age per
+feed of the heartbeat plus ten minutes. Chainlink's terms of use were
+not read. The addresses are checked again on a fork before the registry
+is deployed with them.
+
+| Chain | Feed | Proxy | Heartbeat | Deviation |
+|---|---|---|---|---|
+| Ethereum | USDC / USD | `0x8fFfFfd4AfB6115b954Bd326cbe7B4BA576818f6` | 23 h | 0.25% |
+| Ethereum | USDT / USD | `0x3E7d1eAB13ad0104d2750B8863b489D65364e32D` | 24 h | 0.25% |
+| Ethereum | DAI / USD | `0xAed0c38402a5d19df6E4c03F4E2DceD6e29c1ee9` | 1 h | 0.25% |
+| Ethereum | USDS / USD | `0xfF30586cD0F29eD462364C7e81375FC0C71219b1` | 23 h | 0.3% |
+| Ethereum | PYUSD / USD | `0x8f1dF6D7F2db73eECE86a18b4381F4707b918FB1` | 24 h | 0.3% |
+| Ethereum | USDG / USD | `0x14f0737d6b705259e521EA6E9E3506AC78dBd311` | 24 h | 0.25% |
+| Base | USDC / USD | `0x7e860098F58bBFC8648a4311b374B1D669a2bc6B` | 24 h | 0.3% |
+| Base | USDT / USD | `0xf19d560eB8d2ADf07BD6D13ed03e1D11215721F9` | 24 h | 0.3% |
+| Base | DAI / USD | `0x591e79239a7d679378eC8c847e5038150364C78F` | 24 h | 0.3% |
+| Base | USDS / USD | `0x2330aaE3bca5F05169d5f4597964D44522F62930` | 24 h | 0.5% |
+| Base | Sequencer uptime | `0xBCF85224fc0756B9Fa45aA7892530B47e10b6433` | answer 0 is up | |
+| Robinhood Chain | USDG / USD | `0x61B7e5650328764B076A108EFF5fa7282a1B9aD2` | 24 h | 0.5% |
+| Robinhood Chain | USDC / USD | `0x9e6f4605992a899eE2999999F3Ec80C41F452546` | 24 h | 0.5% |
+| Robinhood Chain | USDT / USD | `0xbf3550B6fAe1671da7C238Af12e03Ac586BEf3B1` | 24 h | 0.5% |
+| Robinhood Chain | ETH / USD | `0x78F3556b67E17Df817D51Ef5a990cDaF09E8d3A9` | | |
+
+Chainlink lists 64 feeds on Robinhood Chain, a proxy for each stock
+token among them, and **no sequencer-uptime feed for that chain**. So on
+Robinhood Chain a feed can be up to a day old and inside its heartbeat
+after an outage; the agreement with the pool's own average and the
+conversion total are what cover that there. HyperEVM has USDC and USDT
+feeds and no guard, so nothing reads them.
 
 ### Verify before real funds
 
@@ -1356,7 +1593,13 @@ session notes):
    - **references:** an add from an unlisted factory reverts; a factory
      and a token queued back to back execute in order; a re-point adds a
      reference after the hour and never replaces one; removing a
-     reference by one key reverts; with two deep references the stricter
+     reference by one key at once reverts; the home key's removal
+     through the whitelisting Delay executes after the cooldown when a
+     second deep reference with history, three days old, remains, and
+     reverts at execution in each case of the must-fail list, a
+     reference thinned during the cooldown included; either away key
+     and the home key each skip a queued removal; with two deep
+     references the stricter
      applies; with none deep a sale is still checked against the deepest
      at the wide band and a buy counts against the weak-reference limit;
      time-weighted depth is not moved by liquidity added for one
@@ -1365,9 +1608,14 @@ session notes):
    - **weak references:** a v4 pool as a live-quote-only reference, the
      quote including the hook; buys past the weak-reference limit revert;
    - **the limits:** the loss lock sums shortfalls in both directions,
-     trips at the percentage of the measured book, then refuses a buy, a
-     stablecoin-to-stablecoin swap and a buy-side range open while a sale
-     still passes, and clears as the window rolls; the measured book goes
+     trips at the percentage of the measured book, then refuses a buy
+     and a buy-side range open while a sale
+     still passes, and clears as the window rolls; under a tripped lock
+     a stablecoin conversion at the two feeds' rate passes, one of a
+     depegged stablecoin passes at its feed's price, and each case of
+     the must-fail list reverts with its own reason and without falling
+     back to the pool's price; the conversion total shuts conversions
+     and reopens as it ages; the measured book goes
      down on a bridge out, a deposit and a withdrawal, goes up only on a
      refresh, and a swap refreshes it when it is over a day old; a
      refresh from anyone but a trader-role key sent directly reverts; a
@@ -1399,11 +1647,17 @@ session notes):
    - **routers:** a router added by the home key through the Delay; an
      entry naming the registry, the approver, Permit2 or a position
      manager is refused by the guard at call time;
-   - **the pause:** set by a role call, and by the vault key and the third
-     key through the pause role; the degen, Hyperliquid and Kraken
-     allowances read zero at once; the guard refuses everything but a
-     range close; a `withdrawAllowance` reverts; cleared, with the
-     allowances raised again, only through the Delay;
+   - **the freeze:** a suspension set by a role call, and by the vault
+     key and the third key through the pause role; with the app key
+     suspended its swap reverts and the home key's passes, and the
+     reverse; a suspended key still closes a range and still narrows;
+     a suspended home key's `withdrawAllowance` reverts; with both
+     suspended the degen, Hyperliquid and Kraken allowances read zero at
+     once and the guard refuses every call from every key; cleared, with
+     the allowances raised again, only through the Delay;
+   - **the exit:** with one key suspended, a batch of sales into a
+     stablecoin by the other key passes within the band; a filled range
+     is collected by either;
    - **range orders:** a single-sided open to the Safe, far from the
      price too; an open on the wrong side of the pool's price or of the
      reference reverts; the close permission on the position manager (a
@@ -1424,14 +1678,19 @@ session notes):
      the position NFT's transfers and approvals, an approval to another
      spender, and a `collect` to another recipient among it.
 3. Safe deployment at the same address on Robinhood Chain from the setup plan, driven from the app with all three keys at hand, the funded Safe at 3 of 3 and born with its Delay through the bootstrap contract, the 2-of-3 Safe on that Delay from the first transaction; the bootstrap construction proved on a fork first; a second chain added with two keys through the Delay; the verifier page passing on the result and failing on a planted module, a substituted app key, a wrong owner and a key with code; the must-fail list on a fork of the new Safe; a role call through Rabby with the Ledger; a two-key withdrawal that waits the cooldown; a
-   three-key withdrawal that does not, with a module disabled; a skip by
-   the vault key alone and by the third key alone on the main Delay, a
-   skip by the home key there refused, and the expiration.
-4. The audit of the guard, the registry, the approver and the bootstrap, its findings closed in the fork suite, before any real
+   three-key withdrawal that does not, with a module disabled, also
+   while the hold runs; the hold invoked by the vault key alone, a
+   queued withdrawal and a queued key replacement both refused during
+   it and both executing unchanged after it, a second invoke refused,
+   the bit cleared by three Ledger signatures and by no fewer; a drop
+   by two keys at once; a skip on the main Delay by any one key
+   refused; and the expiration.
+4. The audit of the guard, the registry, the approver, the bootstrap and the hold, its findings closed in the fork suite, before any real
    funds pass through them; the source verified on the explorers at go-live.
 5. The measurement in the quant-research repository that confirms the
-   bands and averaging periods, Robinhood Chain included; the Chainlink
-   feed addresses, update rules and sequencer feed on Robinhood Chain;
+   bands and averaging periods, Robinhood Chain included; the guard's
+   adapter reading each Chainlink feed on a fork (the addresses and
+   update rules were read on 2026-12-23, "Chainlink feeds" above);
    whether a Ledger will sign an arbitrary delegation (ADR-002, To
    verify).
 
@@ -1441,24 +1700,31 @@ session notes):
   supported chains and through the app's panel on Robinhood Chain; bridges
   the same way; Hyperliquid deposits, and withdrawals back to the Safe,
   from the app; Hyperliquid trading with the browser agent; whitelisting
-  a token, a reference, a factory, a router or a feed, after the delay.
+  a token, a reference, a factory, a router or a feed, or approving a
+  Hyperliquid agent, after the delay.
   **Rare, with
   two keys:** moving anything out of the Safe beyond the allowances,
-  widening the policy, clearing the pause, adding a chain (two owners of
+  widening the policy, clearing a suspension, adding a chain, dropping a
+  queued entry at once (two owners of
   the 2-of-3 Safe in Safe{Wallet} or
   Rabby's Safe mode, queued through the Delay, executed after the
-  cooldown). **One key kept away from home, at once:** skipping a queued
-  entry, setting the pause. **Rarest, with all three keys:** the
-  break-glass withdrawal, shortening a cooldown. With the gas top-up
-  automatic and new chains by two keys, the vault key is needed about
-  once a quarter, to renew the Hyperliquid agents, and the third key only
+  cooldown). **One key kept away from home, at once:** suspending a
+  trading key, skipping an entry on the whitelisting or the agent queue,
+  and, once, holding the main queue for 30 days. **Rarest, with all
+  three keys:** the break-glass withdrawal, shortening a cooldown,
+  clearing the hold-used bit. With the gas top-up
+  automatic, new chains by two keys, and the Hyperliquid agents renewed
+  by the app and by the home key (2026-12-15, ADR-002 D28; renewing them
+  was the vault key's one routine use, about once a quarter), the vault
+  key has no routine use, and the third key is needed only
   in an emergency (owner, 2026-11-25).
 - **Changing the policy.** Narrowing is one key, at once. Additions (a
   token with its reference, a further reference, a factory, a router, a
   feed) are the home key's alone, through the whitelisting Delay and its
-  cooldown, or the one-hour timer for a further reference. Everything
+  cooldown, or the one-hour timer for a further reference; so is the
+  removal of a reference that leaves another strong one. Everything
   that widens (a bridge, a pool's parameters loosened, a limit raised, a
-  reference removed, the Roles
+  reference removed otherwise, the Roles
   configuration itself, whose owner is the Safe) is a Safe transaction by
   two owners through the Delay and its cooldown. A role member cannot
   widen its own role beyond those delayed additions — the point of the
@@ -1474,24 +1740,27 @@ session notes):
   stablecoin to any address with the home key, one allowance per
   cooldown window, which the owner hands over under duress by design.
   Beyond it, a thief with capital on a reference pool's scale can push
-  that pool around a sale and take up to the band on each non-stable
-  holding, once, and then one lap per window until the loss lock shuts
-  buying; weak-reference tokens, never-whitelisted holdings, the bridge-fee
+  that pool around a sale and take up to the sale band on each non-stable
+  holding, once, plus up to the loss lock's percentage of the book on
+  buys in each three-day window (the accounting is in the loss-lock
+  paragraphs above and ADR-002 D32); weak-reference tokens, never-whitelisted holdings, the bridge-fee
   budget, the Hyperliquid balance and allowance, the Kraken allowance and
   a week's gas are the other rows. A coerced whitelisting costs the
   attacker the cooldown, visible on chain and vetoable by one key, and
   then the new-token limit per window for the token's first days, with no
-  cap after. Home and vault together take everything after the delay,
-  unless the third key vetoes.
+  cap after. Home and vault together take everything after the delay;
+  the third key can hold them for 30 days, once, and no longer (owner,
+  2026-12-23, ADR-002 D31).
 - **A stolen home key**, with no owner to coerce, has the same rows. The
-  pause ends the trading rows the moment the owner notices, with the home
-  key, the app key, the vault key or the third key; the veto ends a
-  queued entry; the monitoring step is what makes noticing likely. If
-  the thief also holds the cloud account, the owner pauses and vetoes
-  with a key kept away from home, then evicts the stolen key by two keys
-  through the Delay.
+  suspension of that key ends the trading rows the moment the owner
+  notices, set with the home key, the app key, the vault key or the
+  third key, and the app key goes on running the owner's stops and
+  exits; a skip ends a queued whitelisting; the monitoring step is what
+  makes noticing likely. If the thief also holds the cloud account, the
+  owner suspends both keys with a key kept away from home, then evicts
+  the stolen key by two keys through the Delay.
 - Custom Solidity is the guard with its adapters, the registry, the
-  approver and the bootstrap contract, audited together, their reverts
+  approver, the bootstrap contract and the hold, audited together, their reverts
   in the fork suite. The guard holds no funds between calls and no
   standing approval; the approver is a Safe module and so has full
   privilege by the Safe's rules, restrained only by its code; the
@@ -1499,13 +1768,14 @@ session notes):
   the other risk, and the same suite answers it.
 - Costs accepted: the Hyperliquid balance depends on CoreWriter and on
   the HyperCore-to-HyperEVM USDC link, so it stays at trading size, and
-  the pause does not reach it; four
+  the freeze does not reach it; five
   contracts to audit and a dependency of every trade, with more gas per
   swap than a plain wallet pays; a coerced whitelisting is
   delayed and visible, not refused; a pool without a price history gives
   a live quote and no band, bounded by the weak-reference buy limit; a
-  thin token's reference is cheap to push; a paused Safe cannot sell for
-  the delay; a genuine trade can be refused, under the conditions listed
+  thin token's reference is cheap to push; a Safe with both trading keys
+  suspended cannot sell for the delay; two compromised keys proceed
+  after one 30-day hold; a genuine trade can be refused, under the conditions listed
   in portfolio-tools' execution stories; the engine's reload
   cycles are signed role calls, so the KMS key's gas balance and the
   signer's audit volume scale with how actively it trades; anything that

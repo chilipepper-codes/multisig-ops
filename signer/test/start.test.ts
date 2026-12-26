@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { start, StartRefused } from "../src/start.js";
 import { ANVIL_KEY_1 } from "./support/anvil.js";
-import { FakeChain, FakeChainCaller, fakeCallers } from "./support/fakes.js";
+import { FakeChain, FakeChainCaller, FakeReceipts, fakeCallers } from "./support/fakes.js";
 import { FakeKey } from "./support/fake-key.js";
 import { harness, RecordingLogger, TEST_CONFIG, trade } from "./support/harness.js";
 import { MemoryStore } from "./support/memory-store.js";
@@ -11,6 +11,7 @@ const parts = {
   ledgerStore: new MemoryStore(),
   chainNonces: new FakeChain(),
   chainCaller: new FakeChainCaller(),
+  chainReceipts: new FakeReceipts(),
   callers: fakeCallers,
   logger: new RecordingLogger(),
 };

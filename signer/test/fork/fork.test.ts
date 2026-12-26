@@ -13,6 +13,9 @@
 //   - the signer's own quote, where the swap is one pool of a kind it reads,
 //     equals what the wallet received, to the unit;
 //   - the outcome is the one the capture saw on a fork of the live chain.
+// Then, on the same anvil, the approval reset (approval-reset.ts): to each
+// spender the signer knows it is a way out that lands and leaves the
+// allowance at zero; to any other spender it is refused and nothing is sent.
 //
 // anvil comes from npm (anvil.ts). In CI a missing binary fails, so a runner
 // where it stops installing cannot pass with no fork test run; and the last
@@ -26,6 +29,7 @@ import { gunzipSync } from "node:zlib";
 import { createPublicClient, http } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { anvilBinary, localFetch, MISSING_ANVIL, startAnvil, type RunningAnvil } from "./anvil.js";
+import { FORK_UNKNOWN_SPENDER, runApprovalResets } from "./approval-reset.js";
 import { loadStateArgs, toAnvilState, type ForkState } from "./fork-state.js";
 import { runScenario, TEST_WALLET, unexplainedPayees, type ScenarioOutcome, type VectorTransaction } from "./scenario.js";
 import { AERODROME_FACTORY, FORK_VECTORS, routerOf } from "./vectors.js";
@@ -50,6 +54,7 @@ interface StateFile {
 
 const transactions = JSON.parse(gunzipSync(readFileSync(VECTORS)).toString("utf8")) as VectorTransaction[];
 const ran = new Set<string>();
+const resetsRan = new Set<string>();
 
 describe("the anvil binary", () => {
   it.runIf(inCi)("is installed in CI, so the fork tests run", () => {
@@ -109,11 +114,25 @@ describe.skipIf(binary === null && !inCi).each(FORK_VECTORS.map((vector) => [vec
       expect(outcome).toEqual(file.outcome);
       ran.add(name);
     }, 120_000);
+
+    it("then resets an approval for each spender the signer knows, and refuses it for any other", async () => {
+      const outcome = await runApprovalResets((anvil as RunningAnvil).url, transaction, fetchLocal);
+      const router = routerOf(vector.chainId, transaction.to);
+      expect(outcome.resets.map((reset) => reset.spender)).toHaveLength(router?.template === "aerodrome-router" ? 2 : 3);
+      for (const reset of outcome.resets) {
+        expect(reset, reset.spender).toMatchObject({ recognised: "approval-to-zero", status: "success", after: "0" });
+        expect(BigInt(reset.before)).toBeGreaterThan(0n);
+      }
+      expect(outcome.unknown.rule).toBe("approval-reset-unknown-spender");
+      expect(BigInt(outcome.unknown.allowance), `${FORK_UNKNOWN_SPENDER} keeps its approval`).toBeGreaterThan(0n);
+      resetsRan.add(name);
+    }, 120_000);
   },
 );
 
 describe("the fork run", () => {
   it.runIf(inCi || binary !== null)("ran every fork vector", () => {
     expect([...ran].sort()).toEqual(FORK_VECTORS.map((v) => v.name).sort());
+    expect([...resetsRan].sort()).toEqual(FORK_VECTORS.map((v) => v.name).sort());
   });
 });
