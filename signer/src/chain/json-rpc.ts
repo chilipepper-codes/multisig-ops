@@ -1,6 +1,7 @@
 // The signer's own node endpoint per chain (ADR-003 section 6: "through its
-// own node endpoint"), over JSON-RPC. Two readers use it: the nonce read
-// (nonce-reader.ts) and the calls the quote makes (chain-caller.ts).
+// own node endpoint"), over JSON-RPC. Three readers use it: the nonce read
+// (nonce-reader.ts), the calls the quote makes (chain-caller.ts), and the
+// receipts a reverted buy's credit reads (receipt-reader.ts).
 //
 // Each read first asks the endpoint for its chain id, so that a misconfigured
 // endpoint cannot answer for another chain. The endpoint's URL holds a key
@@ -33,22 +34,40 @@ export class JsonRpcEndpoints {
     return result as Hex;
   }
 
-  private async checkedEndpoint(chainId: number): Promise<string> {
+  /**
+   * Several requests of one method, each with its own parameters, after a
+   * single chain id check: the results as the node gives them, for the
+   * caller to read strictly (eth_getTransactionReceipt), one per request, in
+   * order, each settled on its own. A failed check throws, failing them all.
+   * `signal`, when given, aborts whatever is still pending.
+   */
+  async results(
+    chainId: number,
+    method: string,
+    paramsList: readonly unknown[][],
+    signal?: AbortSignal,
+  ): Promise<PromiseSettledResult<unknown>[]> {
+    const endpoint = await this.checkedEndpoint(chainId, signal);
+    return Promise.allSettled(paramsList.map((params) => this.request(endpoint, method, params, signal)));
+  }
+
+  private async checkedEndpoint(chainId: number, signal?: AbortSignal): Promise<string> {
     const endpoint = this.endpoints.get(chainId);
     if (endpoint === undefined) throw new Error(`no node endpoint for chain ${chainId}`);
-    const reported = toQuantity("eth_chainId", await this.request(endpoint, "eth_chainId", []));
+    const reported = toQuantity("eth_chainId", await this.request(endpoint, "eth_chainId", [], signal));
     if (reported !== BigInt(chainId)) throw new Error(`the node endpoint for chain ${chainId} serves another chain`);
     return endpoint;
   }
 
-  private async request(endpoint: string, method: string, params: unknown[]): Promise<unknown> {
+  private async request(endpoint: string, method: string, params: unknown[], signal?: AbortSignal): Promise<unknown> {
     let response: Response;
     try {
       response = await this.fetchFn(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-        signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+        signal:
+          signal === undefined ? AbortSignal.timeout(RPC_TIMEOUT_MS) : AbortSignal.any([AbortSignal.timeout(RPC_TIMEOUT_MS), signal]),
       });
     } catch {
       // The error from fetch may quote the URL, which holds the key.

@@ -21,6 +21,7 @@ import {
   HOOKED,
   MEME,
   NATIVE,
+  OTHER_MEME,
   NOW,
   NOW_SECONDS,
   PERMIT2,
@@ -225,7 +226,7 @@ describe("a listed token against anything else", () => {
     const atWethFloor = swap(v2([WETH, USDC], ETHER, WETH_SALE_FLOOR));
     expect(await policy.classifyTrades([atWethFloor], account, chain)).toMatchObject({ rule: "listed-token-below-quote" });
     const atQuote = swap(v2([WETH, USDC], ETHER, WETH_SALE_QUOTE));
-    expect(await policy.classifyTrades([atQuote], account, chain)).toEqual({ result: "allowed" });
+    expect(await policy.classifyTrades([atQuote], account, chain)).toEqual({ result: "allowed", swapDeadline: DEADLINE });
     const belowQuote = swap(v2([WETH, USDC], ETHER, WETH_SALE_QUOTE - 1n));
     expect(await policy.classifyTrades([belowQuote], account, chain)).toMatchObject({ rule: "listed-token-below-quote" });
   });
@@ -237,7 +238,7 @@ describe("a listed token against anything else", () => {
     if (account === undefined) throw new Error("no account");
     // USDC listed against MEME: WETH for USDC is still WETH's pool's pair, held to WETH's floor.
     const chain = usdcListedAgainst(MEME);
-    expect(await policy.classifyTrades([swap(v2([WETH, USDC], ETHER, WETH_SALE_FLOOR))], account, chain)).toEqual({ result: "allowed" });
+    expect(await policy.classifyTrades([swap(v2([WETH, USDC], ETHER, WETH_SALE_FLOOR))], account, chain)).toEqual({ result: "allowed", swapDeadline: DEADLINE });
     expect(await policy.classifyTrades([swap(v2([WETH, USDC], ETHER, WETH_SALE_FLOOR - 1n))], account, chain)).toMatchObject({
       rule: "listed-token-below-quote",
     });
@@ -296,6 +297,7 @@ describe("a reserve asset that is also listed", () => {
   it("ether in, a reserve stablecoin that is not its pool's other side out: a debit", async () => {
     expect(await classify(new FakeChainCaller(), swap(v2([WETH, DAI], ETHER / 10n, 1n)))).toEqual({
       result: "allowed",
+      swapDeadline: DEADLINE,
       budgetDebit: { microDollars: TENTH_ETHER_DOLLARS, budget: withDai.trade.budget },
     });
   });
@@ -304,6 +306,7 @@ describe("a reserve asset that is also listed", () => {
     // 100 DAI at par; a sale for a reserve asset would carry no debit.
     expect(await classify(new FakeChainCaller(), swap(v2([DAI, WETH], 100n * ETHER, 1n)))).toEqual({
       result: "allowed",
+      swapDeadline: DEADLINE,
       budgetDebit: { microDollars: 100n * USD, budget: withDai.trade.budget },
     });
   });
@@ -347,7 +350,7 @@ describe("a reserve asset that is also listed", () => {
     ] as const) {
       const amountIn = 1_000_000n;
       const floor = quoteFloor(quoteOf(tokenIn, tokenOut, amountIn), 100);
-      expect(await classify(caller, swap(v2([tokenIn, tokenOut], amountIn, floor)), chain)).toEqual({ result: "allowed" });
+      expect(await classify(caller, swap(v2([tokenIn, tokenOut], amountIn, floor)), chain)).toEqual({ result: "allowed", swapDeadline: DEADLINE });
       expect(await classify(caller, swap(v2([tokenIn, tokenOut], amountIn, floor - 1n)), chain)).toMatchObject({
         rule: "listed-token-below-quote",
       });
@@ -360,7 +363,7 @@ describe("an unlisted token bought with a reserve asset", () => {
     const h = await harness();
     const buy = swap(v2([USDC, MEME], 400n * USD, 1n));
     expect(await sign(h, [buy])).toMatchObject({ result: "signed" });
-    expect(debits(h)).toEqual([{ attemptId: "attempt-1", at: NOW.toISOString(), microDollars: 400n * USD }]);
+    expect(debits(h)).toEqual([{ attemptId: "attempt-1", at: NOW.toISOString(), microDollars: 400n * USD, outcome: { state: "open" } }]);
     // The same request again, and a replacement with higher fees: not debited again.
     expect(await sign(h, [buy])).toMatchObject({ result: "signed" });
     expect(await sign(h, [{ ...buy, maxFeePerGas: 3_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n }])).toMatchObject({ result: "signed" });
@@ -427,10 +430,45 @@ describe("an unlisted token sold for a reserve asset", () => {
   });
 });
 
+/**
+ * ADR-003 section 6, "A token against a token" (2026-12-15; ADR-002 D27): an
+ * unlisted token swapped for another unlisted token passes on the app's
+ * minimum above zero, with nothing debited. Until then it was refused as
+ * `unlisted-against-unlisted`, a rule that no longer exists.
+ */
 describe("an unlisted token for an unlisted token", () => {
-  it("is refused", async () => {
+  it("passes on the app's minimum above zero, debits nothing and reads no chain", async () => {
     const h = await harness();
-    expect(await sign(h, [swap(v2([MEME, TOKEN], 5n, 1n))])).toMatchObject({ rule: "unlisted-against-unlisted" });
+    expect(await sign(h, [swap(v2([MEME, OTHER_MEME], 5n, 1n))])).toMatchObject({ result: "signed" });
+    // Through a reserve asset on the way, read by its ends: still nothing spent from the reserve.
+    expect(await sign(h, [swap(v2([OTHER_MEME, USDC, MEME], 5n, 1n), { attemptId: "b", nonce: 8 })])).toMatchObject({
+      result: "signed",
+    });
+    expect(h.caller.calls).toBe(0);
+    expect(debits(h)).toEqual([]);
+  });
+
+  it("is refused with a minimum of zero", async () => {
+    const h = await harness();
+    expect(await sign(h, [swap(v2([MEME, OTHER_MEME], 5n, 0n))])).toMatchObject({ rule: "sale-minimum-zero" });
+    expect(h.key.signCalls).toBe(0);
+  });
+
+  it("does not let a listed token through: on either side, the existing rules still decide", async () => {
+    const h = await harness();
+    // A listed token that is not a reserve asset, against an unlisted token: refused, either way.
+    for (const [path, attemptId] of [
+      [[AERO_TOKEN, MEME], "a"],
+      [[MEME, AERO_TOKEN], "b"],
+      [[HOOKED, OTHER_MEME], "c"],
+      [[OTHER_MEME, HOOKED], "d"],
+    ] as const) {
+      expect(await sign(h, [swap(v2(path, 1_000n, 1n), { attemptId })])).toMatchObject({ rule: "listed-token-against-other-asset" });
+    }
+    expect(h.key.signCalls).toBe(0);
+    // Listed-and-reserve ether spent for an unlisted token is still a buy, debited.
+    expect(await sign(h, [swap(v2([WETH, MEME], ETHER / 10n, 1n), { attemptId: "e" })])).toMatchObject({ result: "signed" });
+    expect(debits(h).map((d) => d.attemptId)).toEqual(["e"]);
   });
 });
 

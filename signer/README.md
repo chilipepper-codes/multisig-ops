@@ -13,8 +13,17 @@ merges.
   nonces, signed whole or not at all.
 - `GET /v1/accounts/{account}`: the wallet's address and, per chain, its
   destinations, fee bounds (for trades and for ways out), routers, listed
-  tokens and the budget left in the window (`null` when the ledger cannot
-  be read).
+  tokens and the budget left in the window as a buy would find it, a
+  reverted buy credited (`null` when the ledger cannot be read). It writes
+  nothing.
+- `GET /v1/accounts/{account}/chains/{chainId}/attempts/{attemptId}` and
+  `GET /v1/accounts/{account}/chains/{chainId}/nonces/{nonce}`: what the
+  ledger holds for an attempt, or at a nonce, with every hash signed there
+  for it ("The status reads" below). They read the ledger only and write
+  nothing.
+- Raises the fees of a **bundle's transactions one by one**, an approval
+  alone included, or of the whole bundle at once ("Replacing a transaction"
+  below).
 - Signs the **ways out** of section 6 (a native or token transfer to a
   destination, an approval set back to zero for a spender it knows, a
   cancel) for the trading wallet, whatever the ledger and the chain say
@@ -24,11 +33,17 @@ merges.
   approvals bundled before it or none; a listed token against its pool's
   other asset at no less than the quote minus the token's tolerance; a buy
   with a reserve asset within the rolling budget; a sale of an unlisted
-  token for a reserve asset with a minimum above zero. A reserve asset that
-  is also listed (ether) follows the reserve rules against anything but its
-  pool's other asset (choice 19).
+  token for a reserve asset, or a swap of an unlisted token for another
+  unlisted token, with a minimum above zero and nothing debited (the second
+  since 2026-12-15, ADR-002 D27). A reserve asset that is also listed
+  (ether) follows the reserve rules against anything but its pool's other
+  asset (choice 19).
   Anything else is refused, naming its rule. A quote that cannot be read
   refuses that trade only (`quote-unavailable`).
+- Gives a **buy that reverted** its budget back, on one proof only: a
+  receipt from the signer's own node, for a transaction it signed for that
+  buy, that says it reverted (ADR-003 section 5, 2026-12-15; "The budget"
+  below).
 - Templates: Universal Router 2.1.2 exact-in through v2, v3 and v4 pools
   (hooked v4 pools included), ERC-20s in through Permit2; Aerodrome's router
   (`swapExactTokensForTokens`) on Base.
@@ -43,13 +58,13 @@ merges.
 | `src/intent.ts` | The request body read into intents, strictly; the hashes the ledger keeps |
 | `src/strict-json.ts` | The validation helpers both of the above use |
 | `src/refusal.ts` | Every rule's name and its sentence for the owner |
-| `src/service.ts` | The order of the checks: shape, way out, policy, ceiling, ledger, key |
-| `src/http/server.ts` | The two endpoints over Node's `http` |
+| `src/service.ts` | The order of the checks: shape, way out, an approval's replacement, policy, ceiling, ledger, key; the status reads |
+| `src/http/server.ts` | The endpoints over Node's `http` |
 | `src/auth/caller-check.ts` | The caller check's interface |
 | `src/auth/google-id-token.ts` | Google identity token verified with Node's crypto; the callers' list |
 | `src/policy/policy.ts` | The seam a policy plugs into: way out, allowed trade, or refusal |
 | `src/policy/ways-out.ts` | Section 6's first table |
-| `src/policy/trading-wallet.ts` | Section 6's trading rules: deadline, approvals, the five cases |
+| `src/policy/trading-wallet.ts` | Section 6's trading rules: deadline, approvals, the cases in order |
 | `src/policy/approvals.ts` | The exact approvals a swap is allowed to bring, and their match |
 | `src/trade-config.ts` | Routers, reserve assets, listed tokens and their pools, the budget: read strictly |
 | `src/templates/templates.ts` | Which template reads a call to a listed router |
@@ -59,16 +74,18 @@ merges.
 | `src/templates/swap-reading.ts` | What a template reads out of a swap |
 | `src/quote/quote.ts` | A listed token's quote through its pool, on the signer's own node |
 | `src/quote/dollars.ts` | A reserve amount in micro-dollars (stablecoin at par, ether through its pool) |
-| `src/rules/budget.ts` | The rolling budget: what is spent in the window, the debit written with the claim |
-| `src/ledger/budget-record.ts` | The budget's ledger document |
+| `src/rules/budget.ts` | The rolling budget: what is spent in the window, the lookups that credit a reverted buy, the debit written with the claim |
+| `src/ledger/budget-record.ts` | The budget's ledger document: each debit with its outcome |
+| `src/chain/receipt-reader.ts` | A transaction's receipt status over JSON-RPC, read strictly |
 | `src/chain/json-rpc.ts` | The node endpoint: JSON-RPC with the chain id checked on every read |
 | `src/chain/chain-caller.ts` | `eth_call` at `latest`, behind an interface |
 | `src/policy/policies.ts` | Which policy an account kind is held to |
-| `src/rules/never-send-twice.ts` | Section 5's rules for trades; the budget's debit rides in the claim's commit |
+| `src/rules/never-send-twice.ts` | Section 5's rules for trades, replacements included; the budget's debit rides in the claim's commit |
 | `src/ledger/store.ts` | The ledger's storage interface: create-if-absent, replace-if-unchanged, all or none |
 | `src/ledger/records.ts` | What the ledger holds, and under which document ids |
 | `src/ledger/firestore-store.ts` | That interface over Firestore's REST API |
-| `src/ledger/way-out-record.ts` | A way out recorded after it is signed |
+| `src/ledger/way-out-record.ts` | A way out recorded after it is signed, and listed at its nonce |
+| `src/ledger/status.ts` | The status reads: an attempt's or a nonce's record, from the ledger alone |
 | `src/chain/nonce-reader.ts` | The chain's nonce for the account, over JSON-RPC |
 | `src/kms/signing-key.ts` | The key's interface: public key, sign a digest |
 | `src/kms/kms-rest.ts` | That interface over Cloud KMS's REST API |
@@ -78,7 +95,7 @@ merges.
 | `src/google/*.ts` | CRC32C, the metadata server's access token, Google error bodies |
 | `config/test-instance.example.json` | An example configuration with anvil's addresses |
 | `test/` | Hermetic tests; `test/support/` holds the fakes, `test/fixtures/` the documented shapes and the real router transactions |
-| `test/fork/` | The templates proved on anvil loaded with committed states (`states/*.json.gz`), and the approval reset after each swap |
+| `test/fork/` | The templates proved on anvil loaded with committed states (`states/*.json.gz`), the approval reset after each swap, a reverted buy's receipt and credit on each first chain, and a bundle raised part by part on each router |
 | `scripts/capture.ts` | `pnpm capture`: how the router transactions and the fork states were captured |
 
 ## Running it
@@ -155,13 +172,15 @@ Where ADR-003 is silent, the more conservative reading was taken.
 5. **A replacement** must raise both the maximum fee and the priority fee
    strictly, and keep the gas limit as well as the target, calldata and
    value. Only the latest version at a nonce is "the same intent": asking
-   again for an earlier, lower-fee version is refused.
+   again for an earlier, lower-fee version is refused. Each transaction of
+   a bundle is replaced on its own ("Replacing a transaction").
 6. **A bundle** holds at most three intents (two approvals through Permit2
    and the swap), for one account and chain, at consecutive ascending
    nonces, each with its own attempt id (ADR-014: one attempt per
-   transaction). A bundle is either claimed whole at free nonces or asked
-   again exactly as it was; a replacement is sent on its own. A way out is
-   never inside a bundle.
+   transaction). A bundle is claimed whole at free nonces, or asked again at
+   the nonces it holds, each transaction as it was or with higher fees. A
+   bundle with some nonces held and some free is refused
+   (`bundle-nonce-already-claimed`). A way out is never inside a bundle.
 7. **The fee bounds**, per chain, all required at start.
    - A trade: `maxFeePerGas` at most `tradeMaxFeePerGasWei`, and its gas
      limit at most `tradeMaxGas` (section 5, "What the ceiling must cover").
@@ -189,7 +208,11 @@ Where ADR-003 is silent, the more conservative reading was taken.
     (`way-out-not-recorded`) and the signed transaction is still returned:
     a hanging Firestore delays a way out by at most 2 seconds and never
     refuses it. The recording is not moved after the response, since Cloud
-    Run may throttle the CPU once the response is sent.
+    Run may throttle the CPU once the response is sent. The same commit
+    lists the way out in its nonce's document (`ways-out-at/`), which the
+    status reads show; a conflict there (another way out at the same nonce
+    at the same time) is read again and retried once inside the same 2
+    seconds, then logged like any other failure.
 11. **Checks that come before the way out** are the request's validity only:
     a known caller, a well-formed body, a known account and chain, a
     priority fee not above the maximum fee (no EIP-1559 transaction can carry
@@ -213,8 +236,10 @@ Where ADR-003 is silent, the more conservative reading was taken.
     exactly the ones its route needs: for the Universal Router, the token's
     approve of Permit2 for the amount in, then Permit2's approve of the
     router for the amount in until the deadline; for Aerodrome, the token's
-    approve of the router for the amount in. An approval on its own, or for
-    another amount or spender, is refused (`approval-not-for-its-swap`).
+    approve of the router for the amount in. A new approval on its own, or
+    one for another amount or spender, is refused
+    (`approval-not-for-its-swap`). An approval already signed in a bundle is
+    raised on its own ("Replacing a transaction").
 18. **Two listed tokens.** A trade is held to the quote when one token's
     listed pool holds exactly this pair, whether or not the other token is
     listed against something else (a token listed against ether, where
@@ -231,8 +256,14 @@ Where ADR-003 is silent, the more conservative reading was taken.
     3. otherwise the reserve rules: a reserve asset in is a buy, debited at
        its dollar value, whatever comes out (ether for an unlisted token, a
        stablecoin for ether that is not its pool's side, ether for a
-       stablecoin that is not its pool's side); else a reserve asset out is
-       a sale with a minimum above zero; else `unlisted-against-unlisted`.
+       stablecoin that is not its pool's side); else an unlisted token is
+       sold, for a reserve asset or for another unlisted token, and passes
+       on a minimum above zero (`sale-minimum-zero` otherwise), with
+       nothing debited. The refusal `unlisted-against-unlisted` was removed
+       on 2026-12-15 (ADR-002 D27): it bounded nothing, since the same
+       holding can be sold for a reserve asset at any minimum above zero.
+       A listed token is never let through by this case: step 2 has
+       already refused it.
 
     The native coin and WETH are distinct tokens; either may be the listed
     one, and the other is then a plain reserve asset.
@@ -247,9 +278,13 @@ Where ADR-003 is silent, the more conservative reading was taken.
     micro-dollar, its decimals checked on chain.
 22. **The debit stays** once the claim's commit holds it, even if the key
     then fails; the same intent completes the claim without a second debit,
-    and a replacement is not debited.
-23. **The account view's budget left** is `null` when the ledger cannot be
-    read; the view never invents a figure.
+    and a replacement is not debited. Only a reverted buy is credited
+    ("The budget"); a buy that was never signed has no transaction to look
+    up, and keeps its debit.
+23. **The account view's budget left** is the budget a buy would find: the
+    same lookups, a reverted buy credited, nothing written. It is `null`
+    when the ledger cannot be read; the view never invents a figure. A
+    receipt that cannot be read leaves that debit counted.
 24. **Calldata is canonical or refused.** It is decoded, encoded again, and
     compared byte for byte: trailing bytes (the Uniswap interface's 22-byte
     suffix among them) and v4 swaps encoded without `minHopPriceX36` (the
@@ -275,6 +310,114 @@ Where ADR-003 is silent, the more conservative reading was taken.
     is moved there, not copied, and listing it in both is refused at start
     as a mistake.
 
+## Replacing a transaction
+
+A wallet's transactions land in nonce order, so a stuck approval holds back
+the swap behind it. ADR-003 section 5: in a bundle each transaction is
+replaced on its own, and replacing the swap does not need the approval
+again.
+
+- **What the ledger keeps.** When a bundle is first claimed, each
+  approval's record names the swap the policy matched it with, byte for
+  byte: the swap's nonce and its deadline. The swap's record names none.
+  Every replacement carries this over unchanged. A record written before
+  the field existed has none, and is never raised as an approval.
+- **The swap alone** is raised as any trade: the policy reads it again (the
+  quote, the deadline, the budget rules), then the replacement rules.
+- **An approval alone.** The policy refuses a lone approval, since it
+  cannot know which swap it serves. So for a request of one intent the
+  ledger is read first. If the nonce holds an approval's record for the
+  same attempt, the policy is not asked, and in this order:
+  1. the target, calldata, value and gas limit must be the record's
+     (`replacement-changes-transaction`);
+  2. its spender must still be listed in today's configuration: a listed
+     Aerodrome router, the Permit2 a listed Universal Router names, or
+     for Permit2's own approval that router
+     (`approval-spender-not-listed`). The record proves the approval was
+     validated with a swap once; a router taken off the list since gets
+     no further signature, not even the stored one. A whole bundle sent
+     again is refused the same way, by the policy;
+  3. the trade's fee ceiling and gas cap (`fee-ceiling`, `gas-cap`);
+  4. the same intent again, already signed, returns what is stored. The
+     swap's deadline is not looked at: nothing new is signed;
+  5. anything that asks the key needs the swap's deadline still ahead
+     (`approval-swap-deadline-passed`): after it the swap cannot execute,
+     so no new signature is made for its approval, and the way on is the
+     cancel at that nonce. That covers a fee increase, and the same
+     intent claimed and never signed (the key did not answer), which is
+     signed now only while the deadline is ahead. For a fee increase
+     both fees must be higher (`replacement-fees-not-higher`), and the
+     record is rewritten under its version before the key is asked, the
+     hashes signed there before kept.
+
+  If the ledger cannot be read at this step, the request is refused
+  (`ledger-unavailable`), a lone swap included: a trade needs the ledger
+  anyway.
+- **A whole bundle** whose every nonce is held is resolved entry by entry.
+  An entry equal to its record is returned as stored, or signed now if it
+  was never signed. Any other entry must be a replacement of its record:
+  the same attempt (`bundle-nonce-already-claimed` otherwise), the same
+  transaction (`replacement-changes-transaction`), both fees higher
+  (`replacement-fees-not-higher`). The whole bundle has passed the policy
+  first, as any bundle does. Every rewritten record goes in one commit,
+  each under its version; a conflict refuses the whole bundle
+  (`ledger-conflict`) and nothing is signed. A bundle is still signed whole
+  or not at all.
+- **What stays refused.** A new lone approval, at a free nonce, to any
+  spender: `approval-not-for-its-swap` for a token's approval,
+  `not-a-wallet-transaction` for Permit2's, as before. A lone approval at a
+  held nonce under another attempt goes to the policy and is refused the
+  same way. At a swap's nonce nothing is an approval. A part of a bundle
+  sent as a smaller bundle (the Permit2 approval with the swap, without the
+  token's approval) is refused by the policy (`approval-not-for-its-swap`):
+  once the token's approval has landed, the other two are raised one at a
+  time.
+- **No budget debit** is written for a replacement, of a bundle or of one
+  transaction: the attempt was debited when it was first claimed.
+
+## The status reads
+
+`GET /v1/accounts/{account}/chains/{chainId}/attempts/{attemptId}` finds
+the nonce an attempt was claimed at; `GET
+/v1/accounts/{account}/chains/{chainId}/nonces/{nonce}` reads a nonce. Both
+pass the caller check, read the ledger only (no key, no chain, no policy, no
+quote) and write nothing, so the engine can find out what was signed after
+a lost response without asking for a signature. An attempt id in the path is
+URL-decoded and must be one the intent parser accepts.
+
+Both answer the same fields: `account`, `chainId`, `nonce`, `attemptId`,
+`kind` (`approval` or `swap`; an approval also carries `forSwap`, the
+nonce and deadline of its swap), `to`, `data`, `value`, `gas`, the current
+`maxFeePerGas` and `maxPriorityFeePerGas`, `claimedAt`, `signed` (the
+latest signed transaction's `hash` and `raw`, or `null` when it is claimed
+and not yet signed), `signedHashes`, `waysOut`, `waysOutMayBeIncomplete`
+and `waysOutUnreadable`.
+Amounts are decimal strings. A record written before approvals named their
+swap reads as `swap`.
+
+- `signedHashes` is complete: every transaction signed at that nonce for
+  the attempt, oldest first. A signature is stored on its record before it
+  is returned, so none leaves the signer without being on the list.
+- `waysOut` (`hash`, `kind`, `signedAt`) is best effort, and
+  `waysOutMayBeIncomplete` is always true: a way out is recorded after it
+  is signed, only when the ledger answers within its 2 seconds, so a way
+  out signed while the ledger could not be reached is not listed.
+- `waysOutUnreadable` is true when the list at that nonce exists and
+  cannot be read. The read still answers the record, which is the
+  complete part, with `waysOut` empty. A record or an index entry that
+  cannot be read fails the read (`ledger-inconsistent`).
+
+## Status codes
+
+200 signed or described; 400 a malformed request, or an attempt id the
+intent parser would not accept; 401 no valid identity token; 403 a caller
+not on the list; 404 an unknown path, account or chain, or nothing held for
+that attempt or at that nonce; 422 a refusal under a rule (a status read
+that finds a record it cannot read answers `ledger-inconsistent` here); 503
+a status read that could not reach the ledger (`ledger-unavailable`; a
+signing request refused under that rule answers 422, as every refused
+signature does); 500 an internal error, nothing signed.
+
 ## The quote
 
 A listed token's quote is read on the signer's own node endpoint (section
@@ -292,13 +435,85 @@ only.
 ## The budget
 
 A rolling window per account and chain (`budgets/{address}-{chain}`), a list
-of debits `{attemptId, at, microDollars}`. A buy's debit is computed before
-the claim and written in the same Firestore commit as the nonce claim, with
-the budget document's version (or "must not exist") as its precondition. Two
-concurrent buys read the same version; one commit wins, the other fails its
-precondition and is refused as a ledger conflict, to be asked again against
-the new total. Tests show both the deterministic case (a write slipped in
-before the commit) and two buys sent at once.
+of debits `{attemptId, at, microDollars, outcome, hash}`. A buy's debit is
+computed before the claim and written in the same Firestore commit as the
+nonce claim, with the budget document's version (or "must not exist") as its
+precondition. Two concurrent buys read the same version; one commit wins,
+the other fails its precondition and is refused as a ledger conflict, to be
+asked again against the new total. Tests show both the deterministic case (a
+write slipped in before the commit) and two buys sent at once.
+
+What is debited: a buy, that is a reserve asset spent, at its dollar value,
+unless the trade is a listed token against its listed pool's other asset,
+which is held to the quote instead. What is not: that trade, a sale of an
+unlisted token for a reserve asset, and a swap of an unlisted token for
+another unlisted token.
+
+**A buy that reverted gets its budget back** (ADR-003 section 5, 2026-12-15;
+ADR-002 D27). Each debit has an outcome: `open`, `landed` or `credited`, the
+last two with the hash that proved them. A debit written before 2026-12-15
+has none and is read as open.
+
+- **The proof.** The nonce record keeps the hash of every transaction
+  signed at its nonce for its attempt, fee bumps included, oldest first
+  (`signedHashes`). A record written before that holds only the latest
+  signed transaction, and is read as if that one's hash were the only one:
+  an earlier signature of such a record is not looked up, so it can only
+  keep a debit, never credit one. The receipts are read from the signer's
+  own node as one batch per lookup: its chain id is checked once, then each
+  hash is asked for in its own `eth_getTransactionReceipt` request, in
+  parallel. Each answer is read strictly against its own hash: in a block,
+  with `status` `0x1` (success) or `0x0` (reverted). Anything else is a
+  failed read, and a failed chain id check fails every read of the batch. Read on anvil loaded with Robinhood
+  Chain's and Base's states: a reverted swap's receipt has `status: "0x0"`,
+  a signature replaced by its fee bump has no receipt, and a success has
+  `status: "0x1"` (`test/fork/receipts.test.ts`). The live nodes' answer is
+  not read; one that differs is a failed read, and credits nothing.
+- **When.** Before a buy is checked against the budget, the open debits of
+  the window are looked up: through the attempt index to the buy's nonce
+  record, which must be that attempt's, then each hash's receipt. A
+  receipt that says success closes the debit as `landed`, for good: it is
+  never looked up again, and it counts. Otherwise a receipt that says
+  reverted closes it as `credited`, with that hash: it stays on the record
+  and no longer counts. Should the node report one success and one revert
+  at one nonce, the success wins. What the lookups found is written in the
+  buy's own commit, on the version read, so two buys that found one credit
+  cannot both spend it: one commits, the other is refused (ledger conflict)
+  and, sent again, finds the credit already applied. A buy that is refused
+  writes nothing; the next one looks up again.
+- **Nothing else credits.** Not a hash with no receipt (absence proves
+  nothing), not a nonce the chain shows consumed by a transaction the
+  signer cannot name (a cancel, break-glass, the seed), not a receipt for a
+  hash the signer did not sign for that buy (its approvals, another buy, a
+  stranger), not a record that cannot be read. A buy replaced by a cancel
+  keeps its debit until the window rolls.
+- **A read that fails** (the node, the ledger's records of the buy) credits
+  nothing and refuses nothing: the buy is checked against the budget as if
+  the lookup had not been made.
+- **The bound.** At most 16 open debits (`MAX_DEBITS_LOOKED_UP`), the
+  newest first, and 32 receipts (`MAX_RECEIPT_READS`) per request, shared
+  across those debits round robin: one hash per debit per pass, each
+  debit's newest hash first. So one buy bumped many times cannot take the
+  reads from the others. Per request that is one chain id check and at
+  most 32 receipt requests. A debit is open only until its buy is mined,
+  so a handful are open at once; the bound stops a window full of tiny
+  buys, or one buy bumped many times, from turning each request into
+  hundreds of reads. A debit or hash past the bound is not looked up, and
+  the debit keeps counting.
+- **The time limit.** The whole lookup (the ledger reads of the buys'
+  records and the batch of receipts) has its own limit of 2.5 seconds
+  (`LOOKUP_TIME_LIMIT_MS`), not the 10 seconds of a general node read. Two
+  round trips to a healthy node take well under a second; a node that
+  hangs delays a buy, or the account view, by no more than the limit. When
+  it runs out, the reads still pending are aborted and count as failed:
+  the lookup's findings are dropped, nothing is credited, and the buy is
+  checked as if no lookup had been made. The lookup writes nothing, so a
+  read that answers later changes nothing.
+- **The residual.** The receipt is read at the latest block, like the
+  quote. A reorganisation that turns a reverted buy into a landed one after
+  its credit lets that buy through twice. On the first chains only the
+  sequencer could bring that about. Before this wallet is enabled on
+  Ethereum the credit waits for a finalized block (not built).
 
 ## Left for later
 

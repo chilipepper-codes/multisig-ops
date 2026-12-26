@@ -34,7 +34,7 @@ import {
   WAYS_OUT,
 } from "../src/ledger/records.js";
 import { WAY_OUT_RECORD_BUDGET_MS } from "../src/ledger/way-out-record.js";
-import { BUDGETS, budgetId, encodeBudget } from "../src/ledger/budget-record.js";
+import { BUDGETS, budgetId, encodeBudget, OPEN } from "../src/ledger/budget-record.js";
 import { transactionContentHash } from "../src/intent.js";
 import type { AccountPolicy } from "../src/policy/policy.js";
 import { refuse } from "../src/refusal.js";
@@ -79,7 +79,7 @@ const ledgerStates: Record<string, (h: Harness, nonce: number) => void> = {
     }
   },
   "a budget spent to its last micro-dollar": (h) => {
-    h.store.put(BUDGETS, budgetId(WALLET, CHAIN), encodeBudget([{ attemptId: "spent", at: NOW.toISOString(), microDollars: 10n ** 15n }]));
+    h.store.put(BUDGETS, budgetId(WALLET, CHAIN), encodeBudget([{ attemptId: "spent", at: NOW.toISOString(), microDollars: 10n ** 15n, outcome: OPEN }]));
   },
   "a budget record that cannot be read": (h) => {
     h.store.put(BUDGETS, budgetId(WALLET, CHAIN), { debits: "not json" });

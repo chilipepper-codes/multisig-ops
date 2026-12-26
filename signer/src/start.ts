@@ -7,6 +7,7 @@ import type { Server } from "node:http";
 import type { CallerCheck } from "./auth/caller-check.js";
 import type { ChainCaller } from "./chain/chain-caller.js";
 import type { ChainNonceReader } from "./chain/nonce-reader.js";
+import type { ChainReceiptReader } from "./chain/receipt-reader.js";
 import type { SignerConfig } from "./config.js";
 import { createSignerServer } from "./http/server.js";
 import { addressOfPublicKey, parseSecp256k1Pem } from "./kms/public-key.js";
@@ -27,6 +28,8 @@ export interface StartParts {
   readonly chainNonces: ChainNonceReader;
   /** The quote's reads (section 6), through the same node endpoints. */
   readonly chainCaller: ChainCaller;
+  /** A reverted buy's receipts (section 5), through the same node endpoints. */
+  readonly chainReceipts: ChainReceiptReader;
   readonly callers: CallerCheck;
   readonly logger: Logger;
   /** Tests pass their own; the service uses the policy of the account's kind. */
@@ -60,8 +63,9 @@ export async function start(parts: StartParts): Promise<{ server: Server; servic
     config: parts.config,
     keys,
     policyFor: parts.policyFor ?? ((account) => kinds[account.kind]),
-    neverSendTwice: new NeverSendTwice(parts.ledgerStore, parts.chainNonces, now),
+    neverSendTwice: new NeverSendTwice(parts.ledgerStore, parts.chainNonces, parts.chainReceipts, now),
     ledgerStore: parts.ledgerStore,
+    chainReceipts: parts.chainReceipts,
     logger: parts.logger,
     now,
   });

@@ -24,9 +24,11 @@
 //           dollar value is charged to the budget, which the ledger checks
 //           and debits in the same commit as the claims (rules/budget.ts).
 //           A reserve asset in is never "a sale for a reserve asset";
-//         - the token out is a reserve asset: a sale, whose minimum out is
-//           above zero;
-//         - neither: an unlisted token for an unlisted token, refused.
+//         - otherwise nothing spent is a reserve asset, and nothing is
+//           debited: the token out is a reserve asset (a sale) or an
+//           unlisted token (an unlisted token for another, since
+//           2026-12-15, ADR-002 D27); either passes on the app's minimum,
+//           which must be above zero.
 // A check that cannot run (the chain, the quote) refuses this trade only.
 
 import type { Address } from "viem";
@@ -39,7 +41,7 @@ import { isRefusal, refuse, type Refusal } from "../refusal.js";
 import { readSwap, SWAP_SELECTORS } from "../templates/templates.js";
 import type { SwapReading } from "../templates/swap-reading.js";
 import { findListed, findReserve, findRouter, type ListedToken, type TradeConfig } from "../trade-config.js";
-import { approvalsFor, approvalsMatch } from "./approvals.js";
+import { approvalsFor, approvalsMatch, approvalStillListed } from "./approvals.js";
 import type { AccountPolicy, TradesAllowed } from "./policy.js";
 import { recogniseWayOut } from "./ways-out.js";
 
@@ -56,6 +58,10 @@ export class TradingWalletPolicy implements AccountPolicy {
   ) {}
 
   recogniseWayOut = recogniseWayOut;
+
+  checkHeldApproval(intent: Intent, chain: ChainConfig): Refusal | undefined {
+    return approvalStillListed(intent, chain.trade) ? undefined : refuse("approval-spender-not-listed");
+  }
 
   async classifyTrades(intents: readonly Intent[], account: AccountConfig, chain: ChainConfig): Promise<TradesAllowed | Refusal> {
     const swapIntent = intents.at(-1) as Intent;
@@ -77,14 +83,19 @@ export class TradingWalletPolicy implements AccountPolicy {
     if (expected === undefined || !approvalsMatch(approvals, expected)) return refuse("approval-not-for-its-swap");
 
     try {
-      return await this.applyCases(swap, trade, chain.chainId);
+      const allowed = await this.applyCases(swap, trade, chain.chainId);
+      return isRefusal(allowed) ? allowed : { ...allowed, swapDeadline: swap.deadline };
     } catch (error) {
       if (error instanceof QuoteUnavailable) return refuse("quote-unavailable", error.message);
       throw error;
     }
   }
 
-  private async applyCases(swap: SwapReading, trade: TradeConfig, chainId: number): Promise<TradesAllowed | Refusal> {
+  private async applyCases(
+    swap: SwapReading,
+    trade: TradeConfig,
+    chainId: number,
+  ): Promise<Omit<TradesAllowed, "swapDeadline"> | Refusal> {
     const listedIn = findListed(trade, swap.tokenIn);
     const listedOut = findListed(trade, swap.tokenOut);
 
@@ -118,10 +129,9 @@ export class TradingWalletPolicy implements AccountPolicy {
       const microDollars = await microDollarsOf(this.chain, chainId, trade, reserveIn, swap.amountIn);
       return { result: "allowed", budgetDebit: { microDollars, budget: trade.budget } };
     }
-    if (reserveOut !== undefined) {
-      return swap.minimumOut > 0n ? { result: "allowed" } : refuse("sale-minimum-zero");
-    }
-    return refuse("unlisted-against-unlisted");
+    // An unlisted token sold, for a reserve asset or for another unlisted
+    // token: no reserve asset is spent, so nothing is debited.
+    return swap.minimumOut > 0n ? { result: "allowed" } : refuse("sale-minimum-zero");
   }
 }
 
