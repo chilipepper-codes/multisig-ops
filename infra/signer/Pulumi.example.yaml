@@ -1,0 +1,24 @@
+# The stack's configuration, by example (README.md, "Configuration values").
+# The real file, Pulumi.live.yaml, is a copy that stays on the owner's machine
+# (.gitignore; docs/runbook.md, "First deploy").
+config:
+  gcp:project: example-signer-project
+  signer:region: europe-west1
+  signer:engineServiceAccount: engine@example-app-project.iam.gserviceaccount.com
+  # Both are encrypted in the real file: set them with `pulumi config set --secret`.
+  signer:alertPhoneNumber: "+10000000000"
+  signer:alertEmail: owner@example.com
+  signer:nodeEndpoints:
+    - chainId: 8453
+      # The secret's name, never the endpoint itself.
+      secretName: signer-node-base
+      # Its version's number, once the value is added by hand. Absent before.
+      version: 1
+  # Both absent on the very first `pulumi up`: the registry has no image yet.
+  signer:imageDigest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  signer:configFile: config/live.json
+  # Only ever added to (docs/runbook.md, "Create the wallet").
+  signer:walletKeys:
+    - trading
+  # Present only while a wallet is being created: the key it is created in.
+  # signer:walletCreation: trading
