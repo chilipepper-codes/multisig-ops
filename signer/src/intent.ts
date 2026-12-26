@@ -44,6 +44,9 @@ export interface Intent {
   readonly nonce: number;
 }
 
+/** What an attempt id may be: also how the status endpoint reads one from its path. */
+export const ATTEMPT_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+
 const INTENT_FIELDS = [
   "attemptId",
   "account",
@@ -72,7 +75,7 @@ function parseIntent(value: unknown, where: string): Intent {
   const raw = asObject(value, where);
   exactFields(raw, INTENT_FIELDS, where);
   return {
-    attemptId: matching(raw.attemptId, /^[A-Za-z0-9._:-]{1,128}$/, `${where}.attemptId`),
+    attemptId: matching(raw.attemptId, ATTEMPT_ID, `${where}.attemptId`),
     account: matching(raw.account, /^[a-z][a-z0-9-]{0,62}$/, `${where}.account`),
     chainId: safeInteger(raw.chainId, 1, `${where}.chainId`),
     to: address(raw.to, `${where}.to`),

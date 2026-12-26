@@ -3,7 +3,10 @@ name: Signer
 # The signer's gate (ADR-003): lint, typecheck, tests with coverage, build.
 # Runs on every push to a branch. It holds no secret and needs no network
 # beyond the package registry: the tests are hermetic (signer/test/setup.ts
-# makes any network call in a test fail).
+# makes any network call in a test fail). The fork tests (signer/test/fork/)
+# run in the same step, on a local anvil from npm loaded with committed
+# states: no fork URL, no node key. With CI set, a missing anvil fails the
+# run, and a last test checks that every fork vector ran.
 on:
   push:
     branches: ["**"]
@@ -39,4 +42,6 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test:coverage
+        env:
+          CI: "true"
       - run: pnpm build

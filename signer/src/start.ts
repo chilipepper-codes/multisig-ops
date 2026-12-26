@@ -5,14 +5,16 @@
 
 import type { Server } from "node:http";
 import type { CallerCheck } from "./auth/caller-check.js";
+import type { ChainCaller } from "./chain/chain-caller.js";
 import type { ChainNonceReader } from "./chain/nonce-reader.js";
+import type { ChainReceiptReader } from "./chain/receipt-reader.js";
 import type { SignerConfig } from "./config.js";
 import { createSignerServer } from "./http/server.js";
 import { addressOfPublicKey, parseSecp256k1Pem } from "./kms/public-key.js";
 import type { SigningKey } from "./kms/signing-key.js";
 import type { LedgerStore } from "./ledger/store.js";
 import type { Logger } from "./log.js";
-import { POLICIES } from "./policy/policies.js";
+import { policies } from "./policy/policies.js";
 import type { AccountPolicy } from "./policy/policy.js";
 import type { AccountConfig } from "./config.js";
 import { NeverSendTwice } from "./rules/never-send-twice.js";
@@ -24,6 +26,10 @@ export interface StartParts {
   readonly keyFor: (account: AccountConfig) => SigningKey;
   readonly ledgerStore: LedgerStore;
   readonly chainNonces: ChainNonceReader;
+  /** The quote's reads (section 6), through the same node endpoints. */
+  readonly chainCaller: ChainCaller;
+  /** A reverted buy's receipts (section 5), through the same node endpoints. */
+  readonly chainReceipts: ChainReceiptReader;
   readonly callers: CallerCheck;
   readonly logger: Logger;
   /** Tests pass their own; the service uses the policy of the account's kind. */
@@ -52,12 +58,14 @@ export async function start(parts: StartParts): Promise<{ server: Server; servic
   }
 
   const now = parts.now ?? (() => new Date());
+  const kinds = policies({ chain: parts.chainCaller, now });
   const service = new SignerService({
     config: parts.config,
     keys,
-    policyFor: parts.policyFor ?? ((account) => POLICIES[account.kind]),
-    neverSendTwice: new NeverSendTwice(parts.ledgerStore, parts.chainNonces, now),
+    policyFor: parts.policyFor ?? ((account) => kinds[account.kind]),
+    neverSendTwice: new NeverSendTwice(parts.ledgerStore, parts.chainNonces, parts.chainReceipts, now),
     ledgerStore: parts.ledgerStore,
+    chainReceipts: parts.chainReceipts,
     logger: parts.logger,
     now,
   });

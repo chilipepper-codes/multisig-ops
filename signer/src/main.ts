@@ -11,7 +11,9 @@
 
 import { readFileSync } from "node:fs";
 import { GoogleCertsFetcher, GoogleIdTokenCheck } from "./auth/google-id-token.js";
+import { JsonRpcChainCaller } from "./chain/chain-caller.js";
 import { JsonRpcNonceReader } from "./chain/nonce-reader.js";
+import { JsonRpcReceiptReader } from "./chain/receipt-reader.js";
 import { parseConfig } from "./config.js";
 import { MetadataServerToken } from "./google/access-token.js";
 import { KmsRestKey } from "./kms/kms-rest.js";
@@ -40,6 +42,8 @@ async function main(): Promise<void> {
     keyFor: (account) => new KmsRestKey(account.kmsKeyVersion, tokens, fetchFn),
     ledgerStore: new FirestoreStore(config.firestore.project, config.firestore.database, tokens, fetchFn),
     chainNonces: new JsonRpcNonceReader(endpoints, fetchFn),
+    chainCaller: new JsonRpcChainCaller(endpoints, fetchFn),
+    chainReceipts: new JsonRpcReceiptReader(endpoints, fetchFn),
     callers: new GoogleIdTokenCheck(config.audience, config.callers, new GoogleCertsFetcher(fetchFn)),
     logger: stdoutLogger,
   });
