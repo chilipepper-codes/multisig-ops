@@ -1,0 +1,582 @@
+# Runbook: the live signer
+
+The owner's procedures for the live signer of
+[ADR-003](decisions/003-signer-build.md). Only the owner runs them, from their
+own machine. What the cloud project holds and who may do what in it:
+[infra/signer/README.md](../infra/signer/README.md).
+
+**Nothing here has been run against a real Google project.** The commands come
+from Google's and Pulumi's documentation. A step marked **(to confirm)** rests
+on something the documentation does not settle: if it goes otherwise, stop and
+have the step corrected. A step marked **(app)** depends on the creation screen
+of portfolio-tools, or on the import endpoints built beside this runbook.
+
+- [Every session](#every-session)
+- [First deploy](#first-deploy)
+- [Build and push the image](#build-and-push-the-image)
+- [Deploy](#deploy)
+- [Test the alerts](#test-the-alerts)
+- [Create the wallet](#create-the-wallet)
+- [Change the signer's configuration](#change-the-signers-configuration): list a
+  token, add a destination, change a budget or a fee ceiling
+- [Freeze](#freeze)
+- [Break-glass](#break-glass)
+- [When an alert fires](#when-an-alert-fires)
+- [The deploy identity](#the-deploy-identity)
+
+The order before any real money: first deploy, test the alerts, create the
+wallet, rehearse break-glass, small round trip.
+
+## Every session
+
+Needs Node 22, `corepack`, Docker with buildx, `gcloud` and the Pulumi CLI
+(3.283.0, the version of the program's SDK).
+
+```sh
+export PROJECT=example-signer-project REGION=europe-west1
+export SIGNER="signer@$PROJECT.iam.gserviceaccount.com"
+export PULUMI_BACKEND_URL="gs://$PROJECT-pulumi-state"
+gcloud auth login                       # for gcloud and docker
+gcloud config set project "$PROJECT"
+gcloud auth application-default login   # for Pulumi
+```
+
+At the end of every session, whatever happened in it:
+
+```sh
+gcloud auth application-default revoke
+gcloud auth revoke
+```
+
+Expected: both say the credentials are revoked. Until then a copy of them is on
+the disk, and it can sign with the wallet's key.
+
+## First deploy
+
+1. **Create the project**, in the console, from the account of
+   [The deploy identity](#the-deploy-identity). Attach billing. Nothing else
+   runs in it. Then set up the shell as in [Every session](#every-session).
+2. **Switch on what Pulumi itself needs.**
+
+   ```sh
+   gcloud services enable serviceusage.googleapis.com cloudresourcemanager.googleapis.com storage.googleapis.com
+   ```
+
+3. **Create the bucket for Pulumi's state**, versioned and closed to the public.
+
+   ```sh
+   gcloud storage buckets create "$PULUMI_BACKEND_URL" --location="$REGION" \
+     --uniform-bucket-level-access --public-access-prevention
+   gcloud storage buckets update "$PULUMI_BACKEND_URL" --versioning
+   ```
+
+4. **Create the stack.** Pulumi asks for a passphrase: make a long one and keep
+   it in the password manager. It encrypts the phone number and the e-mail.
+
+   ```sh
+   cd infra/signer
+   pnpm install --frozen-lockfile && pnpm gate
+   cp Pulumi.example.yaml Pulumi.live.yaml
+   pulumi stack init live
+   ```
+
+   Expected: the gate passes, then `Created stack 'live'`.
+5. **Fill in `Pulumi.live.yaml`**: the project, the region, the engine's service
+   account, one `nodeEndpoints` entry per chain. For this first deploy, delete
+   the `version` lines, `imageDigest` and `configFile`: there is no secret value
+   and no image yet. Then the two addresses, typed when asked, so that they
+   stay out of the shell's history:
+
+   ```sh
+   pulumi config set --secret signer:alertPhoneNumber
+   pulumi config set --secret signer:alertEmail
+   ```
+
+   Expected: both show as `secure:` in the file. Keep a copy of the file with
+   the passphrase; git ignores it.
+6. **Apply.**
+
+   ```sh
+   pulumi up
+   ```
+
+   Read the preview before `yes`. Expected: resources to create only, and no
+   Cloud Run service. A failure that says an API is not enabled yet is
+   Google's delay: wait two minutes and run it again.
+7. **Verify the phone.** SMS delivers nothing until this is done.
+
+   ```sh
+   CHANNEL="$(pulumi stack output alertPhoneChannel)"
+   verify() { curl -sS -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+     -H "x-goog-user-project: $PROJECT" -H 'content-type: application/json' \
+     "https://monitoring.googleapis.com/v3/$CHANNEL:$1" -d "$2"; }
+   verify sendVerificationCode '{}'
+   verify verify '{"code":"THE CODE RECEIVED"}'
+   ```
+
+   Expected: `{}`, an SMS with a code, then the channel with
+   `"verificationStatus": "VERIFIED"`.
+8. **Put each node endpoint in its secret.** The value is typed, not shown, and
+   has no newline at its end.
+
+   ```sh
+   read -rs ENDPOINT
+   printf %s "$ENDPOINT" | gcloud secrets versions add signer-node-base --data-file=-
+   unset ENDPOINT
+   ```
+
+   Expected: `Created version [1]`. Write that number as `version` in
+   `Pulumi.live.yaml`. Use an endpoint key made for the signer alone.
+9. **Check who has access.**
+
+   ```sh
+   gcloud projects get-iam-policy "$PROJECT"
+   ```
+
+   Expected: `roles/owner` for your account only; `ledgerReadWrite` for the
+   signer, with its condition; Google's service agents
+   (`…gserviceaccount.com` under `roles/….serviceAgent`). **No `roles/editor`.**
+   If a default account (`…-compute@developer.gserviceaccount.com`) has it,
+   remove it:
+
+   ```sh
+   gcloud projects remove-iam-policy-binding "$PROJECT" --role=roles/editor --member="serviceAccount:THE ACCOUNT"
+   ```
+
+10. **Check that the ledger is closed.**
+
+    ```sh
+    curl -sS "https://firestore.googleapis.com/v1/projects/$PROJECT/databases/(default)/documents/any/any"
+    ```
+
+    Expected: an error with status `PERMISSION_DENIED` **(to confirm)**. A
+    document, or "not found", means that the database answers strangers: stop.
+
+There is no service yet. It starts with the wallet's creation
+([Create the wallet](#create-the-wallet)), because its configuration names the
+wallet's key.
+
+## Build and push the image
+
+The image holds the code **and** the configuration file, so its digest pins
+both. The owner builds it; no build service has access.
+
+1. **Take the reviewed code.** `git status --short` shows nothing but, if it is
+   kept out of git, `signer/config/live.json`. `git log -1` is the merged commit
+   you mean to run.
+2. **Check it.**
+
+   ```sh
+   cd signer
+   pnpm install --frozen-lockfile && pnpm gate
+   node --input-type=module -e '
+     import { readFileSync } from "node:fs";
+     import { parseConfig } from "./dist/config.js";
+     parseConfig(JSON.parse(readFileSync("config/live.json", "utf8")));
+     console.log("the configuration is valid");'
+   ```
+
+   Expected: the gate passes, then `the configuration is valid`. An error names
+   the field.
+3. **Build and push.**
+
+   ```sh
+   gcloud auth configure-docker "$REGION-docker.pkg.dev"
+   IMAGE="$REGION-docker.pkg.dev/$PROJECT/signer/signer"
+   TAG="$(git rev-parse --short HEAD)-$(date +%Y%m%d%H%M)"
+   SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false \
+     --output "type=image,name=$IMAGE:$TAG,push=true,rewrite-timestamp=true" \
+     --metadata-file /tmp/signer-image.json .
+   grep containerimage.digest /tmp/signer-image.json
+   ```
+
+   Expected: `sha256:` and 64 characters. Built again from the same files it is
+   the same digest: that is how a second machine can check the first. If Docker
+   refuses the output type, run
+   `docker buildx create --name signer --driver docker-container --use` once.
+   The tag is only a label, and never reused: the registry refuses to move one.
+
+## Deploy
+
+1. In `infra/signer/Pulumi.live.yaml`, set `signer:imageDigest` to the digest and
+   `signer:configFile: config/live.json`. Note the digest it replaces: it is the
+   way back.
+2. **If the signer is frozen, stop.** A deploy can undo it ([Freeze](#freeze)).
+3. ```sh
+   cd infra/signer && pulumi up --refresh
+   ```
+
+   Expected: only the change you mean. Anything else in the preview was changed
+   outside this program: answer `no` and find out who did it.
+4. The signer checks its configuration and its keys before it answers. If the
+   deploy fails, its logs say why, in one line:
+
+   ```sh
+   gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="signer"' --freshness=15m --limit=20
+   ```
+
+   The revision before keeps serving **(to confirm)**.
+5. Expected: the alert "a new revision of the service" within minutes, by SMS and
+   by e-mail. **If it does not come, treat the alerts as broken** and go to
+   [Test the alerts](#test-the-alerts).
+6. A stranger is refused:
+
+   ```sh
+   curl -sS -o /dev/null -w '%{http_code}\n' "$(pulumi stack output serviceUrl)/v1/accounts/trading"
+   ```
+
+   Expected: `403`.
+
+To go back, put the previous digest and deploy again.
+
+## Test the alerts
+
+Once after the first deploy, and after any change to `alerts.ts`. This is the
+only proof that Google's log entries look as its pages say **(to confirm)**.
+Wait for each message before the next step: a policy sends at most one every
+five minutes, and Google stops at 20 a day for each.
+
+| Alert | How to raise it |
+|---|---|
+| Permissions changed | `gcloud iam service-accounts create alert-test`, then `gcloud iam service-accounts delete "alert-test@$PROJECT.iam.gserviceaccount.com"` |
+| Permissions changed, on a bucket | `gcloud storage buckets add-iam-policy-binding "$PULUMI_BACKEND_URL" --member="serviceAccount:$SIGNER" --role=roles/storage.legacyBucketReader`, then the same with `remove-iam-policy-binding` |
+| The ledger written | In the console, Firestore: create a document in a collection `alert-test`, then delete it |
+| New key version or import job | Comes with [Create the wallet](#create-the-wallet) |
+| New revision | Comes with [Deploy](#deploy) |
+| A signature by another identity | Comes with the [Break-glass](#break-glass) rehearsal |
+
+Expected for each: an SMS and an e-mail within minutes. If one does not come,
+look for the entry it should have matched:
+
+```sh
+gcloud logging read 'logName:"cloudaudit.googleapis.com"' --freshness=30m --limit=50 \
+  --format='table(timestamp, protoPayload.serviceName, protoPayload.methodName, protoPayload.authenticationInfo.principalEmail)'
+```
+
+An entry that is there with another method name means that the filter is wrong:
+the wallet is not funded until it is fixed.
+
+Check once that the signer's own work raises nothing: after its first signature,
+no "ledger written" and no "signature" alert.
+
+## Create the wallet
+
+The signer can import a key only between steps 1 and 7.
+
+1. **Open the window and name the key.** In `Pulumi.live.yaml`:
+
+   ```yaml
+   signer:walletKeys:
+     - trading
+   signer:walletCreation: trading
+   ```
+
+2. **Write the signer's configuration**, `signer/config/live.json`, from
+   `signer/config/test-instance.example.json`:
+   - `instance`: `live`; `firestore`: your project and `(default)`;
+   - `audience`: `pulumi stack output serviceUrl`;
+   - `callers`: the engine's service account, the same as in `Pulumi.live.yaml`;
+   - each chain's `nodeEndpointSecret`: the secret's name;
+   - the account, in the shape it has while it is being created: `id`, `kind`,
+     `chains`, and `kmsCryptoKey` set to the key's name from
+     `pulumi stack output walletCryptoKeys`. No `address`, no `kmsKeyVersion`.
+3. **[Build and push](#build-and-push-the-image), then [Deploy](#deploy).**
+   Expected in the preview: the service, a grant `wallet-creation` on the key
+   ring, and a changed policy on the key. Expected on the phone: "permissions
+   changed", "a new revision". Wait five minutes for the grants to take effect.
+4. **(app) Create the wallet in the app.** The import job takes a few minutes
+   to be ready and expires after three days. The app shows the seed once: write
+   it on paper, then repeat the words it asks for. Expected: the app ends on
+   "imported", with an address and a key version. Expected on the phone: "a new
+   key version or import job".
+
+   | The app says | Do |
+   |---|---|
+   | `import-failed` | Start the creation again in the app. The next version has a higher number |
+   | `import-rejected` | KMS refused, and nothing was made. Usually a grant not yet in effect: wait, send again |
+   | `import-outcome-unknown`, still after a few minutes | It is never sent again. See "Start again in a new key" below |
+   | `key-version-not-usable` | The version is disabled or destroyed, and not by this procedure: stop and find out who did it |
+
+5. **Check the address yourself.** Put the seed in an ordinary wallet, on a
+   device you trust with it, and compare every character of its first address
+   with the one the app shows. If they differ, stop: do not fund it. Remove the
+   seed from that wallet afterwards. The seed on paper is the last way out.
+6. **Pin the key.** In `config/live.json`, replace `kmsCryptoKey` with
+
+   ```json
+   "address": "0x… the address you just checked",
+   "kmsKeyVersion": "projects/…/cryptoKeyVersions/N"
+   ```
+
+   Copy the key version **as the signer reports it**: `N` is not always 1.
+   Check that it is the only usable one:
+
+   ```sh
+   gcloud kms keys versions list --key=trading --keyring=signer --location="$REGION"
+   ```
+
+   Expected: that version `ENABLED`, and no other in that state.
+7. **Close the window.** Delete the `signer:walletCreation` line, then
+   [build and push](#build-and-push-the-image) and [deploy](#deploy). Expected
+   in the preview: the `wallet-creation` grant deleted, and the key's policy
+   back to one role. Then check it:
+
+   ```sh
+   gcloud kms keyrings get-iam-policy signer --location="$REGION"
+   gcloud kms keys get-iam-policy trading --keyring=signer --location="$REGION"
+   ```
+
+   Expected: no binding on the ring; on the key, `walletKeySign` for the signer
+   and nothing else.
+8. **[Rehearse break-glass](#break-glass)** on this wallet.
+9. **Small round trip, before funding** (ADR-002 D26). Send a small amount in.
+   Send it back out from the app to a listed destination. Expected: it arrives,
+   and no "signature by another identity" alert comes. Only then fund the wallet.
+
+**Start again in a new key.** For an import whose outcome stays unknown:
+
+1. Add a name to the list, and point the window at it. Keep the first name:
+   removing it asks Pulumi to destroy a protected key, and fails.
+
+   ```yaml
+   signer:walletKeys:
+     - trading
+     - trading-2
+   signer:walletCreation: trading-2
+   ```
+
+2. `pulumi up`, then set `kmsCryptoKey` in `config/live.json` to the new key,
+   build, deploy, and go on from step 4. Make a **new** seed; destroy the paper
+   of the first.
+3. If a version shows up later in the first key, destroy it:
+   `gcloud kms keys versions destroy N --key=trading --keyring=signer --location="$REGION"`.
+   Read the key's name twice.
+
+## Change the signer's configuration
+
+One way for all of them: edit `signer/config/live.json`, have the change read
+like code, [build and push](#build-and-push-the-image), [deploy](#deploy). The
+app cannot change any of it. Units are the chain's: wei for fees, whole dollars
+for the budget.
+
+**List a token.** A listed token spends no budget: its trades are checked
+against its pool's price, so a wrong pool is the risk.
+
+1. Take the token's address from its issuer, and the pool's from the exchange's
+   own page. Check both in the chain's explorer, and that the pool holds these
+   two tokens. Never take either from the app or from a message.
+2. Add to the chain's `listedTokens`:
+
+   ```json
+   { "token": "0x…", "otherAsset": "0x…", "pool": { "kind": "aerodrome-v2", "pool": "0x…" }, "toleranceBps": 100 }
+   ```
+
+   The other pools are `{ "kind": "uniswap-v2", "pair": "0x…" }` and
+   `{ "kind": "uniswap-v4", "quoter": "0x…", "fee": 3000, "tickSpacing": 60, "hooks": "0x…" }`.
+   `toleranceBps` is how far under the signer's own quote a trade may go: 100
+   is 1%.
+3. Build and deploy. Then one small buy and one small sale from the app.
+   Expected: both signed.
+
+**Add a destination.** An address on this list can receive everything the
+wallet holds, with no other check.
+
+1. Read the address on the device that owns it (the hardware wallet's screen),
+   not from the clipboard. On an exchange, check that it takes deposits on this
+   chain.
+2. Add it to the chain's `destinations`. Compare every character again in the
+   diff.
+3. Build and deploy. Send a small amount first. Expected: it arrives.
+
+**Change a budget.** `budget.dollars` is the most the wallet may spend on
+unlisted tokens in any `budget.windowSeconds`. It is what a compromised app can
+lose you in one window. The spending already in the ledger still counts.
+
+**Change a fee ceiling.** `tradeMaxFeePerGasWei` and `tradeMaxGas` bound trades,
+`wayOutMaxFeePerGasWei` and `wayOutMaxGas` bound withdrawals, cancels and
+revokes. The signer refuses to start unless a way out's ceiling is at least 110%
+of the trade's. A way out blocked by its ceiling today is not a reason to deploy
+in a hurry: use [Break-glass](#break-glass).
+
+**Change a node endpoint.** Add a version to its secret (first deploy, step 8),
+set its number as `version`, `pulumi up`. Then disable the old one:
+`gcloud secrets versions disable N --secret=signer-node-base`.
+
+## Freeze
+
+This stops the live wallet at the key. It is not the trading freeze of ADR-003
+section 6b, which is a flag in the ledger and not built yet.
+
+**If in doubt, do both, at once, and think after.** Freezing loses nothing.
+
+```sh
+# A. The key version stops working, for everybody.
+gcloud kms keys versions disable N --key=trading --keyring=signer --location="$REGION"
+# B. The signer loses its permission on the key.
+gcloud kms keys remove-iam-policy-binding trading --keyring=signer --location="$REGION" \
+  --member="serviceAccount:$SIGNER" --role="projects/$PROJECT/roles/walletKeySign"
+```
+
+| | A. Disable the version | B. Revoke the signer |
+|---|---|---|
+| Stops | Every signature: the signer, break-glass, a thief with your account (**who, as Owner, can enable it again**) | The signer only |
+| Takes | Usually up to a minute; "in exceptional cases … several hours" | Usually about two minutes, "potentially 7 minutes or longer" |
+| Break-glass still works | No | Yes |
+| Undone by a deploy | No | **Yes, by `pulumi up --refresh`** |
+
+Google recommends the second to cover the delay of the first.
+
+**What neither stops:** a transaction already signed. It can land until its
+nonce is used or its deadline passes. To close a nonce, sign with break-glass a
+transfer of 0 from the wallet to itself, at that nonce and a higher fee. The
+seed also still works.
+
+**While it is frozen**, the ways out through the signer stop too. **Do not
+deploy.** Check it:
+
+```sh
+gcloud kms keys versions list --key=trading --keyring=signer --location="$REGION"
+gcloud logging read 'protoPayload.methodName=~"AsymmetricSign$"' --freshness=30m --limit=20 \
+  --format='table(timestamp, protoPayload.authenticationInfo.principalEmail, protoPayload.status.code)'
+```
+
+Expected: `DISABLED`, and no signature after the freeze without an error code.
+
+**To take the funds out while frozen:** if your own account is safe, undo A,
+keep B, and use [Break-glass](#break-glass). If it is not, use the seed in an
+ordinary wallet, and send everything to a wallet that never touched this
+machine.
+
+**To undo**, once you know what happened:
+
+```sh
+gcloud kms keys versions enable N --key=trading --keyring=signer --location="$REGION"
+gcloud kms keys add-iam-policy-binding trading --keyring=signer --location="$REGION" \
+  --member="serviceAccount:$SIGNER" --role="projects/$PROJECT/roles/walletKeySign"
+cd infra/signer && pulumi up --refresh
+```
+
+Expected: the last command finds nothing to change. The "permissions changed"
+alert fires. Then a small withdrawal from the app. Expected: signed.
+
+## Break-glass
+
+Signs one transaction with the wallet's key, from your own account, without the
+signer: for when the signer is down, or refuses a way out. **None of the
+signer's rules apply**: no destination list, no budget, no fee ceiling. It
+signs and does not send.
+
+**The permission.** If your account is Owner of the project, it can already sign
+(ADR-003 section 12), and there is nothing to grant or take away: skip steps 1
+and 6. Otherwise it needs the grant for as long as you use it.
+
+1. **Grant** (an account that is not Owner; on the test key too). For the live
+   key:
+
+   ```sh
+   gcloud kms keys add-iam-policy-binding trading --keyring=signer --location="$REGION" \
+     --member="user:YOU@example.com" --role="projects/$PROJECT/roles/walletKeySign"
+   ```
+
+   On the test key, in the dev project, that role does not exist: use
+   `roles/cloudkms.signerVerifier`, with that project's names. Expected: the
+   "permissions changed" alert, on the live project. Wait two minutes.
+2. **Get the numbers** from a node or an explorer you trust: the wallet's next
+   nonce (its count of sent transactions, unless you replace a stuck one), and
+   today's fees. A plain transfer takes 21000 gas, a token transfer usually less
+   than 100000.
+3. **Sign.**
+
+   ```sh
+   cd signer
+   pnpm install --frozen-lockfile && pnpm exec tsc -p tsconfig.scripts.json
+   BREAK_GLASS_ACCESS_TOKEN="$(gcloud auth print-access-token)" node dist/tools/scripts/break-glass.js \
+     --key-version "projects/$PROJECT/locations/$REGION/keyRings/signer/cryptoKeys/trading/cryptoKeyVersions/N" \
+     --address 0xTHE_WALLET --chain-id 8453 --nonce 12 \
+     --to 0xWHERE_IT_GOES --value-wei 1000000000000000 \
+     --gas 21000 --max-fee-per-gas-wei 50000000 --max-priority-fee-per-gas-wei 1000000
+   ```
+
+   For a token, `--to` is the token, `--value-wei` is 0, and add
+   `--transfer-recipient 0xWHERE_IT_GOES --transfer-amount AMOUNT`, in the
+   token's smallest unit.
+
+   It stops by itself if the key does not give the wallet's address. Otherwise
+   it shows the transaction: **compare every character of the recipient**, then
+   type `sign`. Expected: a hash, then one line starting with `0x02`.
+4. **Send that line**, from any node or an explorer's "broadcast transaction"
+   page. Whoever has it can send it, and only as it is. Expected: the hash
+   shown in step 3, then mined.
+5. **The alert must come**: "a signature asked by an identity that is not the
+   signer". That is the point of it. If it does not come, a thief's signature
+   would not raise one either: do not fund the wallet until it does.
+6. **Take the grant away** (if step 1 gave it): the command of step 1 with
+   `remove-iam-policy-binding`. Expected, from
+   `gcloud kms keys get-iam-policy trading --keyring=signer --location="$REGION"`:
+   the signer alone.
+7. End the [session](#every-session).
+
+**The rehearsal**, twice before the wallet is funded:
+
+- **On the test key**, on a testnet, in the dev project. The five alerts are in
+  the live project only, so none comes: this one is for the commands.
+- **On the live wallet**, with a small amount, to a destination of yours. The
+  alert comes.
+
+Afterwards the signer goes on by itself: the chain counts the nonces. An order
+that was waiting at the nonce you used pauses, and says so.
+
+## When an alert fires
+
+**First question: did I just do this?** Your own deploys, grants and rehearsals
+raise them. If the time and the account in the entry are not yours, and for the
+first two always, **[Freeze](#freeze) first, read after**:
+
+```sh
+gcloud logging read 'logName:"cloudaudit.googleapis.com" AND (protoPayload.methodName:"Sign" OR protoPayload.methodName:"Set" OR protoPayload.methodName:"Create" OR protoPayload.methodName:"Update" OR protoPayload.methodName:"Commit" OR protoPayload.methodName:"Write")' \
+  --freshness=2h --limit=100 \
+  --format='table(timestamp, protoPayload.serviceName, protoPayload.methodName, protoPayload.authenticationInfo.principalEmail, protoPayload.requestMetadata.callerIp)'
+```
+
+| Alert | It means | If it was not you |
+|---|---|---|
+| `signature-by-another-identity` | Someone other than the signer asked the wallet's key to sign. Expected only in break-glass. A refused request may raise it too | Someone has your account, or was given the permission. Freeze with **A**: B does not stop them. They can undo A, so move the funds with the seed at once, then recover the account |
+| `ledger-write-by-another-identity` | The ledger was changed from outside: the budget can be reset, or a nonce's record removed. Nothing you do by procedure raises it, except its test | Freeze. The ledger cannot be trusted. Compare what it holds with the chain before you undo |
+| `new-key-version-or-import-job` | Key material is being added. Expected only while a wallet is created | Freeze. Look at the versions. The signer signs only with the version its configuration pins, so a new one alone moves nothing: it shows that someone is inside |
+| `permission-change` | A grant, a service account, a role, or a new API. Expected in a deploy that changes grants, and in the steps above | Undo the grant, then freeze. Compare `gcloud projects get-iam-policy "$PROJECT"` with the first deploy's step 9 |
+| `new-revision` | Something was deployed on Cloud Run: it can sign anything. Expected in each deploy | Freeze with A and B. Then compare the image: `gcloud run revisions list --service=signer --region="$REGION"` and the digest in `Pulumi.live.yaml` |
+
+After any that was not you: sign out every session of the Google account, change
+its password, check its security keys, and only then undo the freeze.
+
+**What raises no alert**, so look once a month, and after any doubt: an alert,
+a channel or a log filter changed or removed.
+
+```sh
+gcloud logging read 'logName:"cloudaudit.googleapis.com" AND (protoPayload.serviceName="monitoring.googleapis.com" OR protoPayload.serviceName="logging.googleapis.com")' --freshness=31d
+cd infra/signer && pulumi preview --refresh
+```
+
+Expected: only your deploys in the first, no change in the second.
+
+## The deploy identity
+
+The account that deploys can make the signer sign anything (ADR-003 section 12).
+In order of value:
+
+1. **A Google account for this project only**, on a device used for nothing
+   else, and never signed in on the daily machine. The daily account has no role
+   in the project.
+2. **In a Cloud Identity organisation** (the free edition is enough) on a domain
+   you hold, with the Google Cloud session length set to one hour, and a
+   security key asked at each sign-in. Without an organisation
+   that length cannot be set.
+3. **A hardware security key as the only second factor.** Two of them, one kept
+   elsewhere. No SMS, no prompt on a phone.
+4. **Revoke at the end of each session** ([Every session](#every-session)).
+5. **The alerts, from the first day**, on a phone and a mailbox that this account
+   does not control.
+
+Kept in the password manager: Pulumi's passphrase, and a copy of
+`Pulumi.live.yaml`. Losing them loses no funds, but the stack then has to be made
+again and the existing resources imported into it.
