@@ -41,7 +41,7 @@ const STANDING_GRANTS = [
   `SecretIamBinding signer-node-base: roles/secretmanager.secretAccessor -> ${SIGNER_MEMBER}`,
   `SecretIamBinding signer-node-robinhood: roles/secretmanager.secretAccessor -> ${SIGNER_MEMBER}`,
 ];
-const IMPORT_JOB_GRANT = `KeyRingIAMBinding wallet-creation: ${customRole("walletImportJob")} -> ${SIGNER_MEMBER}`;
+const IMPORT_JOB_GRANT = `KeyRingIAMPolicy key-ring: ${customRole("walletImportJob")} -> ${SIGNER_MEMBER}`;
 
 describe("the wallet's keys", () => {
   it("are secp256k1 signing keys in the HSM that take imported versions only, and start empty", async () => {
@@ -76,6 +76,13 @@ describe("the wallet's keys", () => {
 describe("who may do what", () => {
   it("is exactly this, with no wallet being created", async () => {
     expect(grants(await run(RUNNING))).toEqual([...STANDING_GRANTS].sort());
+  });
+
+  it("holds the key ring's whole policy, empty with no wallet being created", async () => {
+    const bindings = async (config: Parameters<typeof run>[0]) =>
+      (JSON.parse((await run(config)).one("kms/keyRingIAMPolicy:KeyRingIAMPolicy").inputs.policyData as string) as { bindings: unknown }).bindings;
+    expect(await bindings(RUNNING)).toEqual([]);
+    expect(await bindings(CREATING)).toEqual([{ role: customRole("walletImportJob"), members: [SIGNER_MEMBER] }]);
   });
 
   it("gains exactly the two import grants while a wallet is created", async () => {

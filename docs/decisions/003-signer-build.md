@@ -954,7 +954,8 @@ Changing it is a deploy by the owner.
   together.
 - **Custom roles, because the predefined ones carry more.** The service
   account holds: sign and read-public-key on each wallet key (the key's
-  whole policy, so a grant added by hand is removed by the next deploy);
+  whole policy, and the key ring's, so a grant added by hand on either
+  is removed by the next deploy);
   get, create and update on the ledger's documents, held to the one
   database by a condition, with no delete and no list (a deleted record
   is a nonce that can be signed again); and read on each node endpoint's
@@ -1008,20 +1009,29 @@ Changing it is a deploy by the owner.
   are Admin Activity entries, which are always written. That the entries
   look so in a real project is the runbook's alert test, to be run once
   before the wallet is funded.
-- **Six alerts, not five**, each to an SMS channel and an e-mail channel
+- **Seven alerts, not five**, each to an SMS channel and an e-mail channel
   (Google does not count SMS as fully reliable). The ledger's alert
   fires on any Firestore method that is not a known read, by any
   identity but the signer, so a way of writing nobody listed is caught.
+  The key alert takes every change KMS records as Admin Activity, not
+  only a new version or import job: a disabled version enabled again
+  undoes the freeze, and a version destroyed is the wallet's key gone.
   The revision alert covers every Cloud Run service, job and worker
   pool, since any of them could run as the signer. The sixth is on any
   change Monitoring or Logging records as Admin Activity (an alert, a
   channel, a sink, an exclusion, a log bucket): whoever can change those
-  silences the other five. Its own removal may not be delivered, so the
-  runbook keeps a monthly look.
+  silences the others. Its own removal may not be delivered, so the
+  runbook keeps a monthly look. The seventh is on a token or signature
+  asked in the name of the signer's service account (the Service Account
+  Credentials API, which Google logs whatever the audit configuration
+  says): someone acting as that account is the signer to every other
+  log, and a grant inherited from a folder or organisation never shows
+  in the project's permission alert.
 - **Limits read:** a policy sends at most one notification every five
   minutes, and Google stops at 20 a day for each. Someone acting as the
-  signer's service account looks like the signer; only the permission
-  and deploy alerts show how they got there.
+  signer's service account looks like the signer in the key's and the
+  ledger's logs; the permission, deploy and token alerts show how they
+  got there.
 - **The two freezes are not equal.** Revoking the grant is undone by the
   next deploy with a refresh, and does not stop an identity that holds
   the project's Owner role. Disabling the key version survives a deploy,
@@ -1165,11 +1175,15 @@ Added on 2026-12-23, each a pull request the owner reads:
   under which entry type. Read from the documentation on 2026-12-26
   (section 11): Data Access, DATA_WRITE. Still to see in a real project:
   the runbook's alert test.
-- That each of the six alerts fires once, on the live project, before the
+- That each of the seven alerts fires once, on the live project, before the
   wallet is funded. One filter rests on a method name Google's page does
   not give (a bucket's policy change).
 - That the ledger's role (get, create and update on documents, no delete)
   is enough for the signer's preconditioned writes. No page says so.
+- That Cloud Run's own runtime does not raise the seventh alert: the
+  service is given its token by the platform, and whether that is ever
+  written as a Service Account Credentials entry was not read. To see on
+  the first deploy.
 - That the recovery id search and the low-S normalisation hold on signatures
   from the real KMS, on the test key.
 - The Universal Router's command encoding for v2, v3 and v4 exact-in swaps

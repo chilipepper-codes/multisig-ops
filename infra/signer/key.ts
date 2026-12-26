@@ -88,15 +88,18 @@ export function declareWalletKeys(args: {
     );
   }
 
-  if (creation !== undefined) {
-    grants.push(
-      new gcp.kms.KeyRingIAMBinding("wallet-creation", {
-        keyRingId: keyRing.id,
-        role: importJobRole.name,
-        members: [signer.member],
-      }),
-    );
-  }
+  // The ring's whole policy too, empty while no wallet is being created: a
+  // grant on the ring is inherited by every key in it, so one added by hand
+  // is removed by the next `pulumi up --refresh`, and shows as a difference
+  // in `pulumi preview --refresh`.
+  grants.push(
+    new gcp.kms.KeyRingIAMPolicy("key-ring", {
+      keyRingId: keyRing.id,
+      policyData: gcp.organizations.getIAMPolicyOutput({
+        bindings: creation === undefined ? [] : [{ role: importJobRole.name, members: [signer.member] }],
+      }).policyData,
+    }),
+  );
   return { keys, grants };
 }
 

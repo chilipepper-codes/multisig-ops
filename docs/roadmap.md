@@ -173,7 +173,7 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
      deploy. Not yet run against the real KMS.
    - **In review: the deployment side** (ADR-003 sections 10 and 11, "As
      built"): the image, the Pulumi program for the live project with
-     its grants, audit logs and six alerts, the break-glass script, and
+     its grants, audit logs and seven alerts, the break-glass script, and
      the owner's runbook (`docs/runbook.md`). Not yet applied to a real
      project.
    - **Next:** the test instance in dev and the engine's side

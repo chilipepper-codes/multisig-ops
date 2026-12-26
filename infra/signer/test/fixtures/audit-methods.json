@@ -3,7 +3,8 @@
  "sources": {
   "firestore": "https://docs.cloud.google.com/firestore/native/docs/audit-logging",
   "kms": "https://docs.cloud.google.com/kms/docs/audit-logging",
-  "run": "https://docs.cloud.google.com/run/docs/audit-logging"
+  "run": "https://docs.cloud.google.com/run/docs/audit-logging",
+  "iamcredentials": "https://docs.cloud.google.com/iam/docs/audit-logging/audit-logging-iamcreds"
  },
  "firestore": {
   "ADMIN_READ": [
@@ -260,5 +261,16 @@
    "google.cloud.run.v1.Jobs.RunJob",
    "google.cloud.run.v2.Jobs.RunJob"
   ]
+ },
+ "iamcredentials": {
+  "ADMIN_READ": [
+   "GenerateAccessToken",
+   "GenerateIdToken",
+   "SignBlob",
+   "SignJwt"
+  ],
+  "ADMIN_WRITE": [],
+  "DATA_READ": [],
+  "DATA_WRITE": []
  }
 }

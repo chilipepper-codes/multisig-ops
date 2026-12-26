@@ -241,10 +241,11 @@ five minutes, and Google stops at 20 a day for each.
 | Permissions changed | `gcloud iam service-accounts create alert-test`, then `gcloud iam service-accounts delete "alert-test@$PROJECT.iam.gserviceaccount.com"` |
 | Permissions changed, on a bucket | `gcloud storage buckets add-iam-policy-binding "$PULUMI_BACKEND_URL" --member="serviceAccount:$SIGNER" --role=roles/storage.legacyBucketReader`, then the same with `remove-iam-policy-binding` |
 | The ledger written | In the console, Firestore: create a document in a collection `alert-test`, then delete it |
-| New key version or import job | Comes with [Create the wallet](#create-the-wallet) |
+| A key, a version or an import job created or changed | Comes with [Create the wallet](#create-the-wallet), and with the [Freeze](#freeze) rehearsal: disabling a version and enabling it again each send one |
 | New revision | Comes with [Deploy](#deploy) |
 | The alerts or the logs changed | Comes with the first deploy, which creates the alerts, and with the SMS channel's verification. Later: `gcloud logging sinks create alert-test "storage.googleapis.com/${PULUMI_BACKEND_URL#gs://}" --log-filter='severity>=EMERGENCY'`, then `gcloud logging sinks delete alert-test` |
 | A signature by another identity | Comes with the [Break-glass](#break-glass) rehearsal |
+| A token for the signer's account | `gcloud auth print-access-token --impersonate-service-account="$SIGNER" > /dev/null`. It may be refused: your account is not granted this. Whether a refused attempt is logged was not read **(to confirm)**. If no message comes, the alert is unproved, not broken |
 
 Expected for each: an SMS and an e-mail within minutes. If one does not come,
 look for the entry it should have matched:
@@ -282,8 +283,8 @@ The signer can import a key only between steps 1 and 7.
      `chains`, and `kmsCryptoKey` set to the key's name from
      `pulumi stack output walletCryptoKeys`. No `address`, no `kmsKeyVersion`.
 3. **[Build and push](#build-and-push-the-image), then [Deploy](#deploy).**
-   Expected in the preview: the service, a grant `wallet-creation` on the key
-   ring, and a changed policy on the key. Expected on the phone: "permissions
+   Expected in the preview: the service, the key ring's policy `key-ring`
+   changed to hold the import job's role, and a changed policy on the key. Expected on the phone: "permissions
    changed", "a new revision". Wait five minutes for the grants to take effect.
 4. **(app) Create the wallet in the app.** The import job takes a few minutes
    to be ready and expires after three days. The app shows the seed once: write
@@ -322,8 +323,8 @@ The signer can import a key only between steps 1 and 7.
    Expected: that version `ENABLED`, and no other in that state.
 7. **Close the window.** Delete the `signer:walletCreation` line, then
    [build and push](#build-and-push-the-image) and [deploy](#deploy). Expected
-   in the preview: the `wallet-creation` grant deleted, and the key's policy
-   back to one role. Then check it:
+   in the preview: the key ring's policy `key-ring` back to empty, and the
+   key's policy back to one role. Then check it:
 
    ```sh
    gcloud kms keyrings get-iam-policy signer --location="$REGION"
@@ -427,6 +428,7 @@ gcloud kms keys remove-iam-policy-binding trading --keyring=signer --location="$
 | Takes | Usually up to a minute; "in exceptional cases … several hours" | Usually about two minutes, "potentially 7 minutes or longer" |
 | Break-glass still works | No | Yes |
 | Undone by a deploy | No | **Yes, by `pulumi up --refresh`** |
+| If someone undoes it | The `key-or-import-job-change` alert | The `permission-change` alert |
 
 Google recommends the second to cover the delay of the first.
 
@@ -546,9 +548,10 @@ gcloud logging read 'logName:"cloudaudit.googleapis.com" AND (protoPayload.metho
 |---|---|---|
 | `signature-by-another-identity` | Someone other than the signer asked the wallet's key to sign. Expected only in break-glass. A refused request may raise it too | Someone has your account, or was given the permission. Freeze with **A**: B does not stop them. They can undo A, so move the funds with the seed at once, then recover the account |
 | `ledger-write-by-another-identity` | The ledger was changed from outside: the budget can be reset, or a nonce's record removed. Nothing you do by procedure raises it, except its test | Freeze. The ledger cannot be trusted. Compare what it holds with the chain before you undo |
-| `new-key-version-or-import-job` | Key material is being added. Expected only while a wallet is created | Freeze. Look at the versions. The signer signs only with the version its configuration pins, so a new one alone moves nothing: it shows that someone is inside |
+| `key-or-import-job-change` | A key, a key version or an import job was created or changed: new key material, **a disabled version enabled again (the freeze undone)**, a version scheduled for destruction (the wallet's key gone when the delay ends), or one restored. Expected while a wallet is created, and when you freeze with A or undo it | Freeze again with A and B. Look at the versions: `gcloud kms keys versions list --key=trading --keyring=signer --location="$REGION"`. One scheduled for destruction is restored with `gcloud kms keys versions restore`. The signer signs only with the version its configuration pins, so a new one alone moves nothing: it shows that someone is inside |
 | `permission-change` | A grant, a service account, a role, or a new API. Expected in a deploy that changes grants, and in the steps above | Undo the grant, then freeze. Compare `gcloud projects get-iam-policy "$PROJECT"` with the first deploy's step 9 |
 | `alerting-or-logging-change` | An alert, a channel, a log sink, an exclusion or a log bucket was created, changed or removed: someone may be silencing the others. Expected in a deploy that changes `alerts.ts`, and when a channel is verified | Freeze. Then `cd infra/signer && pulumi preview --refresh` shows what differs from the program; `pulumi up --refresh` puts it back |
+| `token-for-the-signer-account` | Someone asked Google for a token, or a signature, in the name of the signer's service account. With it they are the signer to the key and to every other log. Never expected: the service gets its token from Cloud Run, not this way **(to confirm on the first deploy; if the service itself raises it, the alert is changed, not ignored)** | Freeze with A. Read who asked: `gcloud logging read 'protoPayload.serviceName="iamcredentials.googleapis.com"' --freshness=1h --format='table(timestamp, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName)'`. Then find the grant that let them: the service account's own policy, and the project's, folder's and organisation's |
 | `new-revision` | Something was deployed on Cloud Run: it can sign anything. Expected in each deploy | Freeze with A and B. Then compare the image: `gcloud run revisions list --service=signer --region="$REGION"` and the digest in `Pulumi.live.yaml` |
 
 After any that was not you: sign out every session of the Google account, change

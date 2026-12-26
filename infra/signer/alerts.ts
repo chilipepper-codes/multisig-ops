@@ -28,10 +28,6 @@ const notBy = (account: string): string => `NOT protoPayload.authenticationInfo.
 export const FIRESTORE_READS =
   "[.](Get|List|BatchGet|Run)[A-Za-z]+$|[.](Listen|PartitionQuery|BeginTransaction|Rollback)$";
 
-/** What makes, or could make, a new key version, and the import jobs. */
-export const NEW_KEY_MATERIAL =
-  "(CreateImportJob|CreateCryptoKey|CreateCryptoKeyVersion|ImportCryptoKeyVersion|ImportTrustedKeyWrappedCryptoKeyVersion)$";
-
 /**
  * Any deploy in the project, not only of this service: another service or job
  * can run as the signer's account and ask the key as if it were the signer.
@@ -62,9 +58,13 @@ export const ALERTS: readonly Alert[] = [
       ),
   },
   {
-    name: "new-key-version-or-import-job",
-    title: "Signer: a new key version or import job",
-    filter: () => lines('protoPayload.serviceName="cloudkms.googleapis.com"', `protoPayload.methodName=~"${NEW_KEY_MATERIAL}"`),
+    // Section 11 asks for a new key version or import job. This takes every
+    // change KMS records as Admin Activity instead: a version enabled again
+    // undoes the freeze, a version destroyed is the wallet gone, and neither
+    // makes anything new. It also takes a method added later.
+    name: "key-or-import-job-change",
+    title: "Signer: a key, a key version or an import job was created or changed",
+    filter: () => lines('protoPayload.serviceName="cloudkms.googleapis.com"', 'log_id("cloudaudit.googleapis.com/activity")'),
   },
   {
     // A policy set on anything; a bucket's, which has its own method name
@@ -94,6 +94,16 @@ export const ALERTS: readonly Alert[] = [
         'protoPayload.serviceName=("monitoring.googleapis.com" OR "logging.googleapis.com")',
         'log_id("cloudaudit.googleapis.com/activity")',
       ),
+  },
+  {
+    // Someone who mints a token for the signer's account is, to every other
+    // log, the signer. Google writes these four methods to the Data Access
+    // log whatever the audit configuration says. The service itself is given
+    // its token by Cloud Run and is not expected here (not read: to confirm
+    // on the first deploy).
+    name: "token-for-the-signer-account",
+    title: "Signer: a token or signature was asked in the name of the signer's account",
+    filter: (signer) => lines('protoPayload.serviceName="iamcredentials.googleapis.com"', `resource.labels.email_id="${signer}"`),
   },
   {
     name: "new-revision",

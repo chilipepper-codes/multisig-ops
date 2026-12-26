@@ -5,12 +5,12 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { CLOUD_RUN_DEPLOYS, FIRESTORE_READS, NEW_KEY_MATERIAL } from "../alerts.ts";
+import { CLOUD_RUN_DEPLOYS, FIRESTORE_READS } from "../alerts.ts";
 import { PROJECT, run, RUNNING, SIGNER } from "./harness.ts";
 
 type Methods = Record<"ADMIN_READ" | "ADMIN_WRITE" | "DATA_READ" | "DATA_WRITE", string[]>;
 const documented = JSON.parse(readFileSync(new URL("./fixtures/audit-methods.json", import.meta.url), "utf8")) as Record<
-  "firestore" | "kms" | "run",
+  "firestore" | "kms" | "run" | "iamcredentials",
   Methods
 >;
 const matching = (pattern: string, methods: readonly string[]) => methods.filter((method) => new RegExp(pattern).test(method));
@@ -23,20 +23,22 @@ ${NOT_THE_SIGNER}`,
   "ledger-write-by-another-identity": `protoPayload.serviceName=("firestore.googleapis.com" OR "datastore.googleapis.com")
 NOT protoPayload.methodName=~"[.](Get|List|BatchGet|Run)[A-Za-z]+$|[.](Listen|PartitionQuery|BeginTransaction|Rollback)$"
 ${NOT_THE_SIGNER}`,
-  "new-key-version-or-import-job": `protoPayload.serviceName="cloudkms.googleapis.com"
-protoPayload.methodName=~"(CreateImportJob|CreateCryptoKey|CreateCryptoKeyVersion|ImportCryptoKeyVersion|ImportTrustedKeyWrappedCryptoKeyVersion)$"`,
+  "key-or-import-job-change": `protoPayload.serviceName="cloudkms.googleapis.com"
+log_id("cloudaudit.googleapis.com/activity")`,
   "permission-change": `protoPayload.methodName:"SetIamPolicy"
 OR protoPayload.methodName:"setIamPermissions"
 OR (protoPayload.serviceName="iam.googleapis.com" AND log_id("cloudaudit.googleapis.com/activity"))
 OR (protoPayload.serviceName="serviceusage.googleapis.com" AND protoPayload.methodName:"EnableService")`,
   "alerting-or-logging-change": `protoPayload.serviceName=("monitoring.googleapis.com" OR "logging.googleapis.com")
 log_id("cloudaudit.googleapis.com/activity")`,
+  "token-for-the-signer-account": `protoPayload.serviceName="iamcredentials.googleapis.com"
+resource.labels.email_id="${SIGNER}"`,
   "new-revision": `protoPayload.serviceName="run.googleapis.com"
 protoPayload.methodName=~"[.](Services|Jobs|WorkerPools)[.](Create|Update|Replace)[A-Za-z]+$"`,
 };
 
 describe("the alert policies", () => {
-  it("are one per item of section 11 and one on the alerts and logs themselves, each with its filter, on, and sent to both channels", async () => {
+  it("are one per item of section 11, one on the alerts and logs themselves and one on tokens for the signer's account, each with its filter, on, and sent to both channels", async () => {
     const policies = (await run(RUNNING)).ofType("monitoring/alertPolicy:AlertPolicy");
     const filters = policies.map(({ name, inputs }) => {
       const [condition] = inputs.conditions as { conditionMatchedLog: { filter: string } }[];
@@ -77,16 +79,40 @@ describe("the expressions, against the documented methods", () => {
     expect(matching(FIRESTORE_READS, ADMIN_READ)).toEqual(ADMIN_READ);
   });
 
-  it("take every way of making key material, all of it logged without Data Access logs", () => {
+  it("rest on Admin Activity for every change to a key: making one, importing, enabling again, destroying, restoring", () => {
+    // The key alert takes the whole Admin Activity log of KMS, which is where
+    // Google's page puts each of these, and no read or use of a key.
     const { ADMIN_WRITE, ...others } = documented.kms;
-    expect(matching(NEW_KEY_MATERIAL, ADMIN_WRITE).sort()).toEqual([
-      "CreateCryptoKey",
-      "CreateCryptoKeyVersion",
-      "CreateImportJob",
-      "ImportCryptoKeyVersion",
-      "ImportTrustedKeyWrappedCryptoKeyVersion",
-    ]);
-    expect(matching(NEW_KEY_MATERIAL, Object.values(others).flat())).toEqual([]);
+    expect(ADMIN_WRITE).toEqual(
+      expect.arrayContaining([
+        "CreateCryptoKey",
+        "CreateCryptoKeyVersion",
+        "CreateImportJob",
+        "ImportCryptoKeyVersion",
+        "ImportTrustedKeyWrappedCryptoKeyVersion",
+        "ExportTrustedKeyWrappedCryptoKeyVersion",
+        "UpdateCryptoKeyVersion",
+        "UpdateCryptoKeyPrimaryVersion",
+        "UpdateCryptoKey",
+        "DestroyCryptoKeyVersion",
+        "RestoreCryptoKeyVersion",
+        "DeleteCryptoKeyVersion",
+        "DeleteCryptoKey",
+      ]),
+    );
+    const changes = /^(Create|Import|Export|Update|Destroy|Restore|Delete)/;
+    expect(Object.values(others).flat().filter((method) => changes.test(method.split(".").at(-1) as string))).toEqual([]);
+  });
+
+  it("take every way of acting as the signer's account that Google logs, with no log to turn on", () => {
+    // The page marks all four "enabled by default": the alert needs no audit
+    // configuration, and takes the whole service, so a fifth method is caught.
+    expect(documented.iamcredentials).toEqual({
+      ADMIN_READ: ["GenerateAccessToken", "GenerateIdToken", "SignBlob", "SignJwt"],
+      ADMIN_WRITE: [],
+      DATA_READ: [],
+      DATA_WRITE: [],
+    });
   });
 
   it("find the signature where the program turns the log on", () => {

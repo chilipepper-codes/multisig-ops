@@ -14,7 +14,7 @@ change before it merges.
 | `key.ts` | The key ring `signer`; each wallet key (HSM, `EC_SIGN_SECP256K1_SHA256`, import-only, no first version); who may use them |
 | `ledger.ts` | The Firestore database `(default)` and the signer's access to it |
 | `service.ts` | The image registry; the secrets for the node endpoints, empty; the Cloud Run service and its one invoker |
-| `alerts.ts` | The two notification channels, the five alerts of section 11, and a sixth on any change to the alerts, their channels or the logs |
+| `alerts.ts` | The two notification channels, the five alerts of section 11, a sixth on any change to the alerts, their channels or the logs, and a seventh on a token asked in the name of the signer's account |
 | `config.ts` | The configuration, read strictly |
 | `index.ts` | Puts these together, with the service account `signer` |
 
@@ -41,7 +41,7 @@ that would delete one fails.
 | | `datastore.databases.get`, `datastore.entities.get`, `.create`, `.update` | the ledger's database | custom role `ledgerReadWrite`, granted on the project under a condition on the database's name |
 | | read the value (`roles/secretmanager.secretAccessor`) | each node endpoint's secret | the secret's policy |
 | the same, **only while `walletCreation` is set** | `cloudkms.cryptoKeys.get`, `cloudkms.cryptoKeyVersions.create`, `.list` | the one key it names | custom role `walletImportKey` |
-| | `cloudkms.importJobs.create`, `.get`, `.useToImport` | the key ring | custom role `walletImportJob` |
+| | `cloudkms.importJobs.create`, `.get`, `.useToImport` | the key ring | custom role `walletImportJob`, in the ring's own policy, which is empty otherwise |
 | the engine's service account (another project) | call the service (`roles/run.invoker`) | the service | the service's policy |
 
 The program grants nothing to anybody else. Two sets of identities have access
