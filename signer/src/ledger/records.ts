@@ -7,7 +7,12 @@
 //       signed at that nonce for the attempt, fee bumps included
 //       (2026-12-15: a reverted buy's credit looks them all up). A record
 //       written before that holds only the latest signed transaction; it is
-//       read as if that one's hash were the only one.
+//       read as if that one's hash were the only one. An approval's record
+//       also names the swap it was validated with (its nonce and deadline),
+//       written when the bundle is first claimed: that is what lets the
+//       approval be replaced on its own later (rules/never-send-twice.ts).
+//       A record written before that field existed has none, and is never
+//       replaced as an approval.
 //   attempt-index/{address}-{chain}-{keccak(attempt id)}
 //       the one nonce an attempt was claimed at; created once, in the
 //       claim's commit, and never moved: an attempt is signed at one nonce.
@@ -17,6 +22,10 @@
 //       nonce (README, "Choices").
 //   ways-out/{transaction hash}
 //       a way out, recorded after it is signed, when the ledger can be reached.
+//   ways-out-at/{address}-{chain}-{nonce}
+//       the ways out recorded at that nonce (hash, kind, time signed), written
+//       in the same commit as each way out's own record, for the status reads
+//       (ledger/status.ts). Best effort, as the record of a way out is.
 
 import { getAddress, keccak256, stringToHex, type Address, type Hex } from "viem";
 import { intentHash, transactionContentHash, type Intent } from "../intent.js";
@@ -27,6 +36,17 @@ export const NONCE_CLAIMS = "nonce-claims";
 export const ATTEMPT_INDEX = "attempt-index";
 export const CONTENT_INDEX = "content-index";
 export const WAYS_OUT = "ways-out";
+export const WAYS_OUT_AT = "ways-out-at";
+
+/**
+ * On an approval's record: the swap the policy matched it with, byte for
+ * byte, when the bundle was first claimed. The swap's own record has none.
+ */
+export interface ApprovalFor {
+  readonly swapNonce: number;
+  /** The swap's deadline, in seconds; after it the swap can no longer execute. */
+  readonly swapDeadline: bigint;
+}
 
 export interface NonceClaim {
   readonly attemptId: string;
@@ -47,6 +67,8 @@ export interface NonceClaim {
    * there is one. Never shortened.
    */
   readonly signedHashes: readonly Hex[];
+  /** Present on an approval's record only (ApprovalFor); absent on a swap's and on records written before it existed. */
+  readonly approvalFor: ApprovalFor | undefined;
 }
 
 export class MalformedRecord extends Error {}
@@ -63,8 +85,16 @@ export function contentIndexId(address: Address, chainId: number, contentHash: H
   return `${address.toLowerCase()}-${chainId}-${contentHash.slice(2)}`;
 }
 
-/** A new claim for `intent`; a replacement passes the hashes already signed at its nonce. */
-export function claimFromIntent(intent: Intent, claimedAt: string, signedHashes: readonly Hex[] = []): NonceClaim {
+/**
+ * A new claim for `intent`. A replacement passes the hashes already signed at
+ * its nonce and the record's `approvalFor`, unchanged.
+ */
+export function claimFromIntent(
+  intent: Intent,
+  claimedAt: string,
+  signedHashes: readonly Hex[] = [],
+  approvalFor?: ApprovalFor,
+): NonceClaim {
   return {
     attemptId: intent.attemptId,
     intentHash: intentHash(intent),
@@ -78,6 +108,7 @@ export function claimFromIntent(intent: Intent, claimedAt: string, signedHashes:
     claimedAt,
     signed: undefined,
     signedHashes,
+    approvalFor,
   };
 }
 
@@ -102,6 +133,8 @@ export function encodeClaim(claim: NonceClaim): DocumentData {
     signedRaw: claim.signed?.raw ?? null,
     signedHash: claim.signed?.hash ?? null,
     signedHashes: JSON.stringify(claim.signedHashes),
+    approvalForSwapNonce: claim.approvalFor === undefined ? null : String(claim.approvalFor.swapNonce),
+    approvalForSwapDeadline: claim.approvalFor?.swapDeadline.toString() ?? null,
   };
 }
 
@@ -128,7 +161,23 @@ export function decodeClaim(data: DocumentData): NonceClaim {
     claimedAt: text(data, "claimedAt"),
     signed,
     signedHashes: decodeSignedHashes(data.signedHashes, signed),
+    approvalFor: decodeApprovalFor(data),
   };
+}
+
+/**
+ * Both fields set, or both null (a swap's record), or both absent (a record
+ * written before they existed). Anything else is malformed.
+ */
+function decodeApprovalFor(data: DocumentData): ApprovalFor | undefined {
+  const nonce = data.approvalForSwapNonce;
+  const deadline = data.approvalForSwapDeadline;
+  if (nonce === undefined && deadline === undefined) return undefined;
+  if (nonce === null && deadline === null) return undefined;
+  if (typeof nonce !== "string" || typeof deadline !== "string") {
+    throw new MalformedRecord("approvalForSwapNonce and approvalForSwapDeadline must both be set or both be null");
+  }
+  return { swapNonce: nonceNumber(nonce, "approvalForSwapNonce"), swapDeadline: amount(data, "approvalForSwapDeadline") };
 }
 
 /**
@@ -160,11 +209,14 @@ export function encodeIndex(nonce: number): DocumentData {
 }
 
 export function decodeIndex(data: DocumentData): number {
-  const nonce = text(data, "nonce");
-  if (!/^(?:0|[1-9][0-9]*)$/.test(nonce) || !Number.isSafeInteger(Number(nonce))) {
-    throw new MalformedRecord("index nonce is not a nonce");
+  return nonceNumber(text(data, "nonce"), "index nonce");
+}
+
+function nonceNumber(value: string, field: string): number {
+  if (!/^(?:0|[1-9][0-9]*)$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw new MalformedRecord(`${field} is not a nonce`);
   }
-  return Number(nonce);
+  return Number(value);
 }
 
 function text(data: DocumentData, field: string): string {

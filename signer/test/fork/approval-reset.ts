@@ -122,7 +122,7 @@ function resetIntent(chainId: number, token: Address, spender: Address): Intent 
 }
 
 /** The chain as the signer would be configured for it: every router of the vectors on that chain, one spender kept for revoking. */
-function forkConfig(chainId: number): { account: AccountConfig; chain: ChainConfig } {
+export function forkConfig(chainId: number): { account: AccountConfig; chain: ChainConfig } {
   const chain: ChainConfig = {
     chainId,
     name: "fork",

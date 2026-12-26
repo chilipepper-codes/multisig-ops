@@ -61,8 +61,12 @@ export const RULES = {
     "A replacement must keep the target, calldata, value and gas limit of the transaction it replaces.",
   "replacement-fees-not-higher":
     "A replacement must raise both the maximum fee and the priority fee of the transaction it replaces.",
+  "approval-swap-deadline-passed":
+    "The swap this approval was signed for is past its deadline and can no longer execute, so nothing new is signed for the approval (no higher fees, and no first signature if it was claimed and never signed); cancel at that nonce instead.",
+  "approval-spender-not-listed":
+    "This approval's spender is no longer a router listed for this chain, or its Permit2, so the approval is not signed again; cancel at that nonce, and set the approval back to zero if it landed.",
   "bundle-nonce-already-claimed":
-    "Some of this bundle's nonces are already held; a bundle is signed whole at free nonces, or again exactly as it was.",
+    "Some of this bundle's nonces are already held, or held by another attempt; a bundle is signed whole at free nonces, or again at the nonces it holds, each transaction as it was or with higher fees.",
   "attempt-at-another-nonce":
     "This attempt is already held at another nonce, and an attempt is signed at one nonce only; a trade resumed at a new nonce needs a new attempt id.",
   "trade-at-another-nonce":
