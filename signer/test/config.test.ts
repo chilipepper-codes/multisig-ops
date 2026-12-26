@@ -90,6 +90,50 @@ describe("parseConfig", () => {
     expect(() => parseConfig(config)).toThrow(ConfigError);
   });
 
+  describe("an account being created", () => {
+    const cryptoKey = "projects/signer-test-project/locations/europe-west1/keyRings/signer/cryptoKeys/new-wallet";
+    const beingCreated = (c: Json, id = "new-wallet"): Json => ({ id, kind: "trading-wallet", kmsCryptoKey: cryptoKey, chains: account(c).chains });
+
+    it("is read into its own list, never among the accounts that can sign", () => {
+      const json = testConfigJson();
+      (json.accounts as Json[]).push(beingCreated(json));
+      const config = parseConfig(json);
+      expect(config.accounts.map((a) => a.id)).toEqual(["trading"]);
+      expect(config.accountsBeingCreated).toMatchObject([{ id: "new-wallet", kmsCryptoKey: cryptoKey }]);
+      expect(findAccount(config, "new-wallet")).toBeUndefined();
+    });
+
+    it("may be the only account", () => {
+      const json = testConfigJson();
+      json.accounts = [beingCreated(json)];
+      expect(parseConfig(json).accounts).toEqual([]);
+    });
+
+    const mixes: [string, (c: Json) => Json[]][] = [
+      ["a crypto key and an address", (c) => [{ ...beingCreated(c), address: ANVIL_ADDRESS_1 }]],
+      ["a crypto key and a key version", (c) => [{ ...beingCreated(c), kmsKeyVersion: `${cryptoKey}/cryptoKeyVersions/1` }]],
+      ["all three", (c) => [{ ...account(c), kmsCryptoKey: cryptoKey }]],
+      ["an address alone", (c) => [{ ...account(c), kmsKeyVersion: undefined }]],
+      ["a key version and no address", (c) => [{ id: "x", kind: "trading-wallet", kmsKeyVersion: `${cryptoKey}/cryptoKeyVersions/1`, chains: account(c).chains }]],
+      ["neither", (c) => [{ id: "x", kind: "trading-wallet", chains: account(c).chains }]],
+      ["a crypto key with a version", (c) => [{ ...beingCreated(c), kmsCryptoKey: `${cryptoKey}/cryptoKeyVersions/1` }]],
+      ["a crypto key whose name leaves no room for the import jobs'", (c) => [{ ...beingCreated(c), kmsCryptoKey: `${cryptoKey}${"x".repeat(50)}` }]],
+      ["an unknown field", (c) => [{ ...beingCreated(c), importJob: "x" }]],
+      ["an invalid chain", (c) => [{ ...beingCreated(c), chains: [] }]],
+      ["the id of an account with a key", (c) => [account(c), beingCreated(c, "trading")]],
+      ["the crypto key of another account being created", (c) => [beingCreated(c), beingCreated(c, "other")]],
+      [
+        "the crypto key of an account with a key",
+        (c) => [account(c), { ...beingCreated(c), kmsCryptoKey: (account(c).kmsKeyVersion as string).split("/cryptoKeyVersions/")[0] }],
+      ],
+    ];
+    it.each(mixes)("refuses %s", (_name, accounts) => {
+      const json = testConfigJson();
+      json.accounts = accounts(json);
+      expect(() => parseConfig(json)).toThrow(ConfigError);
+    });
+  });
+
   it("refuses something that is not an object", () => {
     expect(() => parseConfig([])).toThrow(ConfigError);
     expect(() => parseConfig(null)).toThrow(/must be a JSON object/);

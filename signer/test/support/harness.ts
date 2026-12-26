@@ -9,7 +9,7 @@ import type { AccountPolicy } from "../../src/policy/policy.js";
 import type { SignerService } from "../../src/service.js";
 import { start } from "../../src/start.js";
 import { ANVIL_KEY_0, ANVIL_KEY_2 } from "./anvil.js";
-import { FakeChain, FakeChainCaller, FakeReceipts, fakeCallers, ENGINE } from "./fakes.js";
+import { FakeChain, FakeChainCaller, FakeReceipts, fakeCallers, ENGINE, noCreationKms } from "./fakes.js";
 import { FakeKey } from "./fake-key.js";
 import {
   AERO_FACTORY,
@@ -165,6 +165,7 @@ export async function harness(policy?: AccountPolicy, store: MemoryStore = new M
   const { service, server } = await start({
     config,
     keyFor: () => key,
+    creationKmsFor: noCreationKms,
     ledgerStore: store,
     chainNonces: chain,
     chainCaller: caller,

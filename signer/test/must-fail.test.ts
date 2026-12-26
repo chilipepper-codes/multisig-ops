@@ -4,7 +4,7 @@
 // templates' own must-fail lists, mutation by mutation, are in
 // templates.test.ts and router-vectors.test.ts.
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Intent } from "../src/intent.js";
 import { ATTEMPT_INDEX, attemptIndexId, claimFromIntent, encodeClaim, NONCE_CLAIMS, nonceClaimId } from "../src/ledger/records.js";
 import { RULES, type Refusal, type Rule } from "../src/refusal.js";
@@ -28,6 +28,9 @@ import {
   WETH,
   type Harness,
 } from "./support/harness.js";
+import { creationHarness, wrapped, type CreationHarness } from "./support/creation-harness.js";
+import { MAX_IMPORT_JOBS } from "../src/creation/wallet-creation.js";
+import { makeWrappingKeys, THREE_DAYS_MS } from "./support/fake-kms.js";
 import { DEADLINE, erc20Approve, execute, urBundle, v2Input } from "./support/swaps.js";
 import { call, listen, wireIntent } from "./support/http-client.js";
 import { testPolicy } from "./support/test-policy.js";
@@ -214,6 +217,64 @@ describe("the must-fail list", () => {
       expect(result).toMatchObject({ result: "refused", rule });
       expect((result as Refusal).reason.length).toBeGreaterThan(20);
       expect(result).not.toHaveProperty("transactions");
+      covered.add(rule);
+    });
+  });
+
+  // The wallet's creation (section 8), against the fake KMS. Each case ends
+  // with no usable version that was not there before.
+  describe("creating the wallet", () => {
+    beforeAll(makeWrappingKeys, 60_000);
+
+    const activeJob = async (h: CreationHarness) => {
+      await h.creation.importJob();
+      h.kms.settle();
+    };
+    const importOne = async (h: CreationHarness) => h.creation.importKey(await wrapped(h));
+    const cases: [Rule, (h: CreationHarness) => Promise<unknown>][] = [
+      ["account-has-no-key", (h) => h.service.sign([trade({ account: "new-wallet" })])],
+      ["account-has-a-key", (h) => Promise.resolve(h.service.creation("trading"))],
+      ["crypto-key-not-for-import", (h) => {
+        h.kms.key.importOnly = false;
+        return h.creation.importJob();
+      }],
+      ["import-job-not-active", async (h) => {
+        await h.creation.importJob(); // still being generated
+        return h.creation.importKey(new Uint8Array(512));
+      }],
+      ["import-jobs-used-up", async (h) => {
+        for (let i = 0; i < MAX_IMPORT_JOBS; i += 1) {
+          await h.creation.importJob();
+          h.advance(THREE_DAYS_MS);
+        }
+        return h.creation.importJob();
+      }],
+      ["import-already-made", async (h) => {
+        await activeJob(h);
+        const again = await wrapped(h); // the same key wrapped again is another wrapped key
+        await importOne(h);
+        return h.creation.importKey(again);
+      }],
+      ["import-outcome-unknown", async (h) => {
+        await activeJob(h);
+        h.kms.loseImport = "before";
+        return importOne(h);
+      }],
+      ["import-rejected", async (h) => {
+        await activeJob(h);
+        h.kms.permissions.delete("cloudkms.importJobs.useToImport");
+        return importOne(h);
+      }],
+      ["key-service-unavailable", (h) => {
+        h.kms.permissions.delete("cloudkms.cryptoKeyVersions.list");
+        return h.creation.importJob();
+      }],
+    ];
+    it.each(cases)("%s", async (rule, run) => {
+      const h = await creationHarness();
+      const result = await run(h);
+      expect(result).toMatchObject({ result: "refused", rule });
+      expect(h.kms.versions.length).toBe(rule === "import-already-made" ? 1 : 0);
       covered.add(rule);
     });
   });

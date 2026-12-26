@@ -8,6 +8,11 @@ import type { ChainReceiptReader, ReceiptRead, ReceiptStatus } from "../../src/c
 import { refuse, type Refusal } from "../../src/refusal.js";
 import { AERO_POOL, AERO_TOKEN, DAI, USDC, V4_QUOTER, WETH, WETH_USDC_PAIR } from "./intents.js";
 
+/** For a test instance where no account is being created. */
+export function noCreationKms(): never {
+  throw new Error("no account is being created here");
+}
+
 export class FakeChain implements ChainNonceReader {
   reads = 0;
   /** The account's transaction count, or "fails" when the read cannot be made. */
