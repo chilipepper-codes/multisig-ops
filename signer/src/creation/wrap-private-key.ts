@@ -14,8 +14,8 @@
 //       INTEGER 1,
 //       OCTET STRING (the 32 bytes of the key),
 //       [1] { BIT STRING 00 || 04 X Y } } } }
-// The public key is optional in RFC 5915. It is included because the
-// libraries Google's own import examples encode with include it.
+// The public key is optional in RFC 5915. It is included as OpenSSL writes
+// it. Whether Cloud KMS needs it was not read from Google's pages.
 
 const BEFORE_PRIVATE_KEY = "308184020100301006072a8648ce3d020106052b8104000a046d306b0201010420";
 const BEFORE_PUBLIC_KEY = "a144034200";
