@@ -1,0 +1,10 @@
+# An allowlist: nothing enters the build that is not named here, so tests,
+# scripts, coverage and local files cannot reach the image.
+*
+!package.json
+!pnpm-lock.yaml
+!.npmrc
+!tsconfig.json
+!tsconfig.build.json
+!src
+!config
