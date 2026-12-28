@@ -478,7 +478,7 @@ nothing can take the derived one for a deposit address.
 |---|---|
 | `no-import-job` | None yet, or the last one expired |
 | `import-job-pending`, `import-job-active` | `importJob` holds its state, public key (PEM, once active) and expiry |
-| `import-pending`, `imported` | `keyVersion` holds the version, its address once imported, and `importedByThisSigner`: false for a version that was in the crypto key before or was made outside this service |
+| `import-pending`, `imported` | `keyVersion` holds the version, its address once imported, and `importedByThisSigner`: true only for the version KMS answered this signer's import with. False for a version that was in the crypto key before, was made outside this service, or showed up after an import that got no answer: the key's audit log says who made it |
 | `import-failed` | KMS made the version and could not import into it; `failureReason` is KMS's own. It can be tried again |
 | `import-outcome-unknown` | An import was started and KMS shows nothing for it. See below |
 | `key-version-not-usable` | The version is disabled, destroyed, or in a state this signer does not know. The owner looks at it |
@@ -493,19 +493,24 @@ version through this service.
   `IMPORT_FAILED`. A destroyed one counts: KMS can restore it from its
   original material. So does a state this signer does not know.
 - **The same wrapped key again** (a retry, a lost response) reports what
-  became of the first and imports nothing. Another wrapped key is refused,
+  the crypto key holds and imports nothing. Another wrapped key is refused,
   `import-already-made`. The padding is random, so wrapping the same private
   key again gives another wrapped key: a retry sends the same bytes.
-- **An import that failed** can be tried again with no edit of the ledger:
-  wrap the key again and send it. KMS has discarded what was sent and numbers
+- **An import that failed**, and that KMS answered, can be tried again with
+  no edit of the ledger: wrap the key again and send it. KMS has discarded what was sent and numbers
   the next version one higher, so the version to pin may be `…/2`. The signer
   never imports into the failed version, which would need a permission that
   also changes the state of versions.
 - **An import that KMS refused** (`import-rejected`: a missing permission, for
   example) made nothing, and may be sent again as it is.
-- **An outcome that stays unknown** (no answer came, and KMS lists no new
-  version) is not tried again, however long it has been: the first could still
-  land, and Google documents no limit after which it cannot. If the account
+- **A version is this signer's only when KMS answered with it.** After an
+  import that got no answer, a version numbered next may be anyone's. A usable
+  one is shown with its address and `importedByThisSigner: false`, and blocks
+  every further import. A failed one changes nothing: it does not free the
+  claim, since the signer's own request could still land.
+- **An outcome that stays unknown** (no answer came, and the crypto key holds
+  no usable version) is not tried again, however long it has been: the first
+  could still land, and Google documents no limit after which it cannot. If the account
   still reads `import-outcome-unknown` after a few minutes, **the owner creates
   a new crypto key, names it in `kmsCryptoKey`, and deploys**; the creation
   starts over on a clean record. The ledger is never edited by hand. The old

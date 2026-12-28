@@ -137,7 +137,9 @@ export class WalletCreation {
       const { stands, record, precondition, highestVersion } = await this.standing();
       const sameRequest = record?.wrappedKeySha256 === wrappedKeySha256;
       if (stands.at === "unknown") return refuse("import-outcome-unknown");
-      if (stands.at === "made" && !(sameRequest && stands.byThisSigner)) return refuse("import-already-made");
+      // The same request again is told what the key holds, whoever made it:
+      // the read says whether this signer did.
+      if (stands.at === "made" && !sameRequest) return refuse("import-already-made");
       if (stands.at === "made" || (stands.at === "failed" && sameRequest)) return this.creationView(stands);
 
       if (!(await this.parts.kms.isKeyForImport())) return refuse("crypto-key-not-for-import");
@@ -259,8 +261,9 @@ export class WalletCreation {
 
   /**
    * KMS has answered, and the caller is told what it said whether or not this
-   * write succeeds. Without it, a version is still found by its number, and a
-   * refusal stays an import of unknown outcome.
+   * write succeeds. Without it the record stays an import with no answer: a
+   * version that is there is shown, not as this signer's, and nothing more is
+   * imported.
    */
   private async recordOutcome(record: ImportRecord, claimedVersion: string): Promise<void> {
     try {
@@ -298,23 +301,21 @@ export class WalletCreation {
 }
 
 function whereTheImportStands(record: ImportRecord | undefined, versions: readonly KeyVersion[]): Import {
-  // The version this signer's last import made: the one KMS answered with, or,
-  // when its answer was lost, the one numbered after those there at the claim.
   const claimed = record?.status === "asked" || record?.status === "created" ? record : undefined;
-  const own =
-    claimed === undefined
-      ? undefined
-      : versions.find((version) =>
-          claimed.keyVersion === null ? version.number > claimed.highestVersionBefore : version.name === claimed.keyVersion,
-        );
+  // The version this signer's import made is the one KMS answered with, and
+  // no other. An import that got no answer has none: a version numbered after
+  // the claim may be anyone's, so it is never shown as this signer's, and a
+  // failed one never frees the claim for another import.
+  const answered = claimed?.keyVersion ?? null;
+  const own = answered === null ? undefined : versions.find((version) => version.name === answered);
   const couldBeUsable = (version: KeyVersion | undefined) => version !== undefined && version.state !== "IMPORT_FAILED";
   const usable = couldBeUsable(own) ? own : versions.find(couldBeUsable);
   if (usable !== undefined) return importOf(usable, usable === own);
   if (own !== undefined) return importOf(own, true);
   if (claimed === undefined) return { at: "open" };
-  if (claimed.keyVersion === null) return { at: "unknown" };
+  if (answered === null) return { at: "unknown" };
   // KMS answered with this version and does not list it yet.
-  return importOf({ name: claimed.keyVersion, number: 0, state: "PENDING_IMPORT", importFailureReason: undefined }, true);
+  return importOf({ name: answered, number: 0, state: "PENDING_IMPORT", importFailureReason: undefined }, true);
 }
 
 function importOf(version: KeyVersion, byThisSigner: boolean): Import {

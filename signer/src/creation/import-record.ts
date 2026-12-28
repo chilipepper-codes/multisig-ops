@@ -28,7 +28,7 @@ export interface ImportRecord {
   readonly cryptoKey: string;
   readonly importJob: string;
   readonly wrappedKeySha256: Hex;
-  /** The key's highest version number when this import was claimed; a higher one is this import's. */
+  /** The key's highest version number when this import was claimed. For whoever reads the record: no decision is taken from it. */
   readonly highestVersionBefore: number;
   /** Set once KMS has answered with the version; null before, and when rejected. */
   readonly keyVersion: string | null;

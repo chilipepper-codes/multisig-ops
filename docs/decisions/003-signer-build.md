@@ -831,14 +831,29 @@ read:
   `IMPORT_FAILED`. The same wrapped bytes sent again report what became
   of the first request; other bytes are refused (`import-already-made`).
 - **A failed import is tried again** with the key wrapped again and no
-  edit of the ledger. KMS numbers the next version one higher, so the
+  edit of the ledger, when KMS answered the request with the version
+  that then failed. KMS numbers the next version one higher, so the
   version the owner pins is the one the signer reports, not always
   version 1.
 - **An import whose outcome is unknown is never sent again** (no answer
-  came, and KMS lists no new version): the first could still land, and
-  Google documents no time after which it cannot. The way on is a new
-  crypto key named in the configuration, and a deploy. A crash between
-  the claim and the call to KMS ends the same way. (A release once the
+  came): the first could still land, and Google documents no time after
+  which it cannot. The way on is a new crypto key named in the
+  configuration, and a deploy. A crash between the claim and the call
+  to KMS ends the same way.
+- **A version is this signer's only when KMS answered with it**
+  (review, 2026-12-28). The first build took the next version number
+  after an unanswered claim for the signer's own. Two things followed,
+  both reproduced on the fake KMS: a version imported by someone else
+  was shown as the signer's, and a failed version imported by someone
+  else freed the claim, so a second import could go out while the first
+  might still land. Now a claim with no answer owns no version. A
+  usable version that shows up is shown, with its address, as not known
+  to be the signer's, and blocks every further import as any version
+  does. A failed one changes nothing: the outcome stays unknown. The
+  cost is one case: an import that failed in KMS and whose answer was
+  also lost now needs a new crypto key, where it could be tried again
+  before. What tells the owner who imported a version is the key's
+  audit log, which names the caller. (A release once the
   claim's import job has expired, three days later, would also be safe;
   it is not built, since a new key is quicker.)
 - **Import jobs** are named after the crypto key and numbered; the usable
@@ -854,9 +869,11 @@ read:
   calls it; the app is to use that same file, and the tests import a key
   wrapped by it into a fake KMS that holds a real RSA key and unwraps.
 - **The account's read says whether this signer made the import**
-  (`importedByThisSigner`, from its ledger): a version that was in the
-  crypto key before, or was made outside the service, is shown as such,
-  so the owner has more than the address to go by.
+  (`importedByThisSigner`, from its ledger): true only for the version
+  KMS answered this signer's request with. A version that was in the
+  crypto key before, was made outside the service, or showed up after a
+  request that got no answer, is shown as false, so the owner has more
+  than the address to go by, and is never told more than is known.
 - **Permissions.** The service account needs, only while a wallet is
   being created: `cloudkms.cryptoKeyVersions.create`,
   `cloudkms.cryptoKeys.get` and `cloudkms.cryptoKeyVersions.list` on the
@@ -1036,7 +1053,9 @@ Added on 2026-12-23, each a pull request the owner reads:
   service restarted with the address pinned and the import permissions
   gone signs a transaction that recovers to it; a retry, a lost
   response, two requests at once and a restart never import twice; a
-  failed import is tried again; an unknown outcome is never sent again;
+  failed import is tried again; an unknown outcome is never sent again,
+  and neither a usable nor a failed version that shows up after it is
+  taken for the signer's;
   the wrapped key is in no log line and no document.
 - **Fork:** an anvil fork pinned to a block, run from a committed state dump
   with no node key in CI: each template's reading against what the router

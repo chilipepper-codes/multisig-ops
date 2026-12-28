@@ -217,12 +217,20 @@ describe("never import twice", () => {
     expect(h.kms.imports).toBe(1);
   });
 
-  it("a response lost after KMS imported: the retry finds the version by its number", async () => {
+  it("a response lost after KMS imported: the retry is shown the version, not as this signer's, and nothing more is imported", async () => {
     const h = await withActiveJob();
-    const key = await wrapped(h);
+    const [key, other] = [await wrapped(h), await wrapped(h)];
     h.kms.loseImport = "after";
     expect(await h.creation.importKey(key)).toMatchObject({ rule: "import-outcome-unknown" });
-    expect(await h.creation.importKey(key)).toMatchObject({ state: "import-pending", keyVersion: { name: VERSION_1 } });
+    expect(await h.creation.importKey(key)).toMatchObject({
+      state: "import-pending",
+      keyVersion: { name: VERSION_1, importedByThisSigner: false },
+    });
+    expect(await h.creation.importKey(other)).toMatchObject({ rule: "import-already-made" });
+    h.kms.settle();
+    expect(await h.creation.view()).toMatchObject({
+      creation: { state: "imported", keyVersion: { name: VERSION_1, address: ANVIL_ADDRESS_2, importedByThisSigner: false } },
+    });
     expect(h.kms.imports).toBe(1);
   });
 
@@ -291,6 +299,30 @@ describe("never import twice", () => {
     });
   });
 
+  it("an import with no answer is not taken for this signer's because a version shows up after it", async () => {
+    const h = await withActiveJob();
+    h.kms.loseImport = "before";
+    await h.creation.importKey(await wrapped(h));
+    h.kms.versions.push({ state: "ENABLED", key: ANVIL_KEY_1, failure: undefined }); // imported by someone else
+    expect(await h.creation.view()).toMatchObject({
+      creation: { state: "imported", keyVersion: { name: VERSION_1, address: ANVIL_ADDRESS_1, importedByThisSigner: false } },
+    });
+  });
+
+  it("an import with no answer is not released by a failed version that shows up after it", async () => {
+    const h = await withActiveJob();
+    const [key, other] = [await wrapped(h), await wrapped(h)];
+    h.kms.loseImport = "before";
+    await h.creation.importKey(key);
+    h.kms.versions.push({ state: "IMPORT_FAILED", key: ANVIL_KEY_1, failure: "someone else's import" });
+    expect(await state(h)).toBe("import-outcome-unknown");
+    for (const again of [key, other]) {
+      expect(await h.creation.importKey(again)).toMatchObject({ rule: "import-outcome-unknown" });
+    }
+    expect(await h.creation.importJob()).toMatchObject({ rule: "import-outcome-unknown" });
+    expect(h.kms.imports).toBe(0);
+  });
+
   it("an import whose outcome could not be recorded is still answered, and never repeated", async () => {
     const h = await withActiveJob();
     const key = await wrapped(h);
@@ -343,18 +375,18 @@ describe("an import that did not succeed", () => {
     expect(h.kms.versions.filter((version) => version.state === "ENABLED")).toHaveLength(1);
   });
 
-  it("failed twice, the second time with its answer lost: still found, and still open to a third", async () => {
+  it("failed, then again with its answer lost: the second failure is not known to be this signer's, and nothing more is imported", async () => {
     const h = await withActiveJob();
     await h.creation.importKey(new Uint8Array(512).fill(1));
     h.kms.settle();
+    const third = await wrapped(h);
     h.kms.loseImport = "after";
     await h.creation.importKey(new Uint8Array(512).fill(2));
-    expect(await state(h)).toBe("import-pending");
+    expect(await state(h)).toBe("import-pending"); // a version is there, and may yet be usable
     h.kms.settle();
-    expect(await h.creation.view()).toMatchObject({ creation: { state: "import-failed", keyVersion: { name: `${CRYPTO_KEY}/cryptoKeyVersions/2` } } });
-    await h.creation.importKey(await wrapped(h));
-    h.kms.settle();
-    expect(await state(h)).toBe("imported");
+    expect(await state(h)).toBe("import-outcome-unknown");
+    expect(await h.creation.importKey(third)).toMatchObject({ rule: "import-outcome-unknown" });
+    expect(h.kms.imports).toBe(2);
   });
 
   it("refused by KMS: nothing was made, and the same request goes through once the cause is gone", async () => {
