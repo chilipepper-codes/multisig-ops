@@ -141,7 +141,9 @@ against its own list as well.
   the deposit address only once a destination exists (D26).
 - `POST /v1/accounts/{account}/import-job` and `POST
   /v1/accounts/{account}/import`: the wallet's creation (section 8). Both
-  refuse once the account has a key.
+  refuse once the account has a key. While an account is being created,
+  `GET /v1/accounts/{account}` answers how far the creation is, and
+  nothing is signed for it.
 
 **Added by the decisions of 2026-12-23**, each in the pull request or
 phase named:
@@ -794,6 +796,102 @@ the owner's own cloud identity was proposed in review and not taken.
 - New key versions and import jobs in the project raise an alert (section
   11).
 
+**How it is built (2026-12-26).** The record above did not say how the
+service runs for an account that has no key yet, since the configuration
+names an address and a key version and the start refuses when they do not
+agree. Settled by the supervising session at the build, for the owner's
+read:
+
+- **An account has one of two shapes in the configuration.** It has a key
+  (`address` and `kmsKeyVersion`, as before), or it is being created
+  (`kmsCryptoKey`, the name of an empty import-only key, and no address).
+  Any other mix refuses the start.
+- **An account being created signs nothing**, a way out included
+  (`account-has-no-key`): it has no address, so there is nothing to
+  strand. Nothing is asked of KMS about it at the start, so the other
+  accounts work whatever state its key is in.
+- **The signer reports the address, the owner pins it.** After the import,
+  the account's read gives the key version's full name and the address
+  derived from its public key. The owner compares that address with the
+  one the seed gives in an ordinary wallet, writes `address` and
+  `kmsKeyVersion` into the configuration, and deploys. That deploy is
+  also the one that takes the import permissions away, and from it on
+  both creation endpoints answer `account-has-a-key`. The derived address
+  is never returned as the account's own `address`, so nothing can show
+  it as a deposit address before it is pinned.
+- **The alternative not taken:** the signer starts using the key as soon
+  as it is imported, with no second deploy. Then no deploy of the owner's
+  pins the address the wallet signs for, and section 9's check (the key
+  must give the configured address) has nothing to compare with.
+- **Never import twice.** The account's crypto key gets at most one usable
+  version through the service. The import is claimed in the ledger
+  (`wallet-imports/`, one record per crypto key, holding the wrapped
+  key's SHA-256 and never the wrapped key) before KMS is asked. Nothing
+  is imported while the key holds any version that is not
+  `IMPORT_FAILED`. The same wrapped bytes sent again report what became
+  of the first request; other bytes are refused (`import-already-made`).
+- **A failed import is tried again** with the key wrapped again and no
+  edit of the ledger, when KMS answered the request with the version
+  that then failed. KMS numbers the next version one higher, so the
+  version the owner pins is the one the signer reports, not always
+  version 1.
+- **An import whose outcome is unknown is never sent again** (no answer
+  came): the first could still land, and Google documents no time after
+  which it cannot. The way on is a new crypto key named in the
+  configuration, and a deploy. A crash between the claim and the call
+  to KMS ends the same way.
+- **A version is this signer's only when KMS answered with it**
+  (review, 2026-12-28). The first build took the next version number
+  after an unanswered claim for the signer's own. Two things followed,
+  both reproduced on the fake KMS: a version imported by someone else
+  was shown as the signer's, and a failed version imported by someone
+  else freed the claim, so a second import could go out while the first
+  might still land. Now a claim with no answer owns no version. A
+  usable version that shows up is shown, with its address, as not known
+  to be the signer's, and blocks every further import as any version
+  does. A failed one changes nothing: the outcome stays unknown. The
+  cost is one case: an import that failed in KMS and whose answer was
+  also lost now needs a new crypto key, where it could be tried again
+  before. What tells the owner who imported a version is the key's
+  audit log, which names the caller. (A release once the
+  claim's import job has expired, three days later, would also be safe;
+  it is not built, since a new key is quicker.)
+- **Import jobs** are named after the crypto key and numbered; the usable
+  one is the newest while it lasts, so two requests at once make one job
+  and nothing about jobs is recorded. A job within an hour of its expiry
+  is no longer handed out, since the owner still has the seed's screen to
+  go through; a key already wrapped to it imports until it expires.
+- **The wrapping** is one file with no dependency
+  (`signer/src/creation/wrap-private-key.ts`: the PKCS #8 encoding by
+  hand, then RSA-OAEP with SHA-256 through WebCrypto). It takes the
+  private key alone and derives the public key the encoding carries, so
+  no caller can pass one that belongs to another key. The service never
+  calls it; the app is to use that same file, and the tests import a key
+  wrapped by it into a fake KMS that holds a real RSA key and unwraps.
+- **The account's read says whether this signer made the import**
+  (`importedByThisSigner`, from its ledger): true only for the version
+  KMS answered this signer's request with. A version that was in the
+  crypto key before, was made outside the service, or showed up after a
+  request that got no answer, is shown as false, so the owner has more
+  than the address to go by, and is never told more than is known.
+- **Permissions.** The service account needs, only while a wallet is
+  being created: `cloudkms.cryptoKeyVersions.create`,
+  `cloudkms.cryptoKeys.get` and `cloudkms.cryptoKeyVersions.list` on the
+  crypto key, and `cloudkms.importJobs.create`, `.get` and `.useToImport`
+  on the key ring. The predefined importer role lacks the first, so a
+  custom role holds exactly these. It is never given
+  `cloudkms.cryptoKeyVersions.update`.
+
+Facts read from Google's KMS reference on 2026-12-26: for
+`RSA_OAEP_4096_SHA256` the wrapped key goes in the `wrappedKey` field,
+"wrapped with the publicKey using RSAES-OAEP with SHA-256, MGF1 with
+SHA-256, and an empty label", and is "PKCS#8-encoded DER"; an import
+without a named version creates "a new version … assigned the next
+sequential id"; a job's public key is "only returned if state is ACTIVE";
+a failed version's reason is in `importFailureReason`; a job "may take a
+few minutes" to become active. The pages show no checksum field on these
+calls, and are silent on how soon a new version is listed.
+
 **The residual, accepted with that choice.** At the moment of creation the
 app serves the page that holds the seed and relays the import job's public
 key. A compromised app at that moment takes the whole wallet, by changing
@@ -816,7 +914,8 @@ app serves. Not built now.
 
 One file per instance in this repository, validated at startup; the service
 refuses to start on an unknown field or a wallet address that does not match
-the key. Per chain: the routers with their template, the destinations, the
+the key. An account being created names its crypto key instead of an
+address and a key version (section 8). Per chain: the routers with their template, the destinations, the
 listed tokens (token, pool, pool kind, tolerance), the reserve assets, the
 budget and its window, the fee ceiling and gas cap for trades and for ways
 out, the spenders kept for revoking only,
@@ -900,10 +999,12 @@ read.
 2. **The trading wallet's policy.** The ways out; approvals; the templates
    for the Universal Router and Aerodrome's router with their fork proofs
    and must-fail lists; the listed-token quote; the budget.
-3. **Creation and operations.** The import job and the import of the
-   browser-wrapped key (section 8); the break-glass script; the
-   Pulumi program with the audit configuration and the alerts; the runbook
-   (deploy, list a token, add a destination, freeze, break-glass).
+3. **Creation and operations**, in two pull requests: the import job and
+   the import of the browser-wrapped key (section 8); and the
+   deployment side, which is the image, the break-glass script, the
+   Pulumi program with the audit configuration and the alerts, and the
+   runbook (deploy, create the wallet, list a token, add a destination,
+   freeze, break-glass).
 
 Added on 2026-12-23, each a pull request the owner reads:
 
@@ -944,7 +1045,18 @@ Added on 2026-12-23, each a pull request the owner reads:
   with the changed configuration), a first signature for a claimed
   approval past its swap's deadline, and a bundle with some nonces held
   and some free. The status reads are
-  shown to make no key, chain or quote call and no write.
+  shown to make no key, chain or quote call and no write. And for the
+  wallet's creation: a known anvil key, wrapped by the file the browser
+  runs, imported into a fake KMS that holds a real RSA-4096 key, unwraps
+  with it, refuses what does not parse as a secp256k1 key and checks the
+  permission of each call, gives that key's known address, and the
+  service restarted with the address pinned and the import permissions
+  gone signs a transaction that recovers to it; a retry, a lost
+  response, two requests at once and a restart never import twice; a
+  failed import is tried again; an unknown outcome is never sent again,
+  and neither a usable nor a failed version that shows up after it is
+  taken for the signer's;
+  the wrapped key is in no log line and no document.
 - **Fork:** an anvil fork pinned to a block, run from a committed state dump
   with no node key in CI: each template's reading against what the router
   does (section 7); and a bundle left unmined, each of its transactions
@@ -961,7 +1073,13 @@ Added on 2026-12-23, each a pull request the owner reads:
 
 - That a secp256k1 key imports into an HSM key with `RSA_OAEP_4096_SHA256`
   from a browser, on the test key. Google's pages support it only when read
-  together, and are silent on what browsers offer.
+  together, and are silent on what browsers offer. Still open on
+  2026-12-26: the wrapping ran in Node's WebCrypto against a fake KMS,
+  not in a browser against the real one. The step that proves it is in
+  the signer's README ("Creating the wallet"). With it: that a first
+  import works without `cloudkms.cryptoKeyVersions.update`, which
+  Google's audit page lists for the method, and the error statuses KMS
+  returns for a refused import.
 - The error Firestore returns when the "must not exist" precondition fails.
 - That Firestore's data writes appear in the audit log once turned on, and
   under which entry type.

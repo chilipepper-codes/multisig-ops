@@ -81,6 +81,24 @@ export const RULES = {
   "key-unavailable": "The key could not be asked to sign, or its answer failed a check; nothing was signed.",
   "signature-not-recoverable":
     "The key's signature does not recover to the account's own address with either recovery id; nothing was returned.",
+
+  // Creating the wallet (section 8).
+  "account-has-no-key":
+    "This account is still being created: no address and no key version are pinned for it in this signer's configuration, so nothing is signed for it.",
+  "account-has-a-key": "This account already has its key; a wallet is created once, and nothing is imported for it any more.",
+  "crypto-key-not-for-import":
+    "The configured crypto key is not an import-only HSM key for signing; create one as the README's creation steps say, and name it in the configuration.",
+  "import-job-not-active":
+    "There is no active import job for this account (none yet, still being generated, or expired); ask for the import job, wait until it is active, and wrap the key to its public key.",
+  "import-jobs-used-up":
+    "Every import job this signer makes for one crypto key has expired; name a new crypto key in the configuration.",
+  "import-already-made":
+    "The account's crypto key already holds a key version that is or could become usable, and it did not come from this request; nothing was imported. Read the account to see it.",
+  "import-outcome-unknown":
+    "An import was started and Cloud KMS shows no result for it, so it could still succeed and a second one is never sent. Read the account again in a few minutes; if nothing has appeared, start over with a new crypto key in the configuration.",
+  "import-rejected": "Cloud KMS refused the import request; nothing was imported, and it may be sent again.",
+  "key-service-unavailable":
+    "Cloud KMS could not be asked about this wallet's creation, or its answer failed a check; ask again.",
 } as const;
 
 export type Rule = keyof typeof RULES;

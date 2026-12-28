@@ -19,8 +19,8 @@ import { GOOGLE_TIMEOUT_MS, readJsonObject, type Fetch } from "../google/http.js
 import type { SigningKey } from "./signing-key.js";
 
 export const KMS_BASE_URL = "https://cloudkms.googleapis.com/v1";
-const ALGORITHM = "EC_SIGN_SECP256K1_SHA256";
-const PROTECTION_LEVEL = "HSM";
+export const ALGORITHM = "EC_SIGN_SECP256K1_SHA256";
+export const PROTECTION_LEVEL = "HSM";
 
 export class KmsResponseRejected extends Error {}
 

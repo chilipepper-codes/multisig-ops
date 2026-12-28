@@ -17,6 +17,7 @@ import { JsonRpcReceiptReader } from "./chain/receipt-reader.js";
 import { parseConfig } from "./config.js";
 import { MetadataServerToken } from "./google/access-token.js";
 import { KmsRestKey } from "./kms/kms-rest.js";
+import { KmsRestCreation } from "./kms/kms-rest-creation.js";
 import { FirestoreStore } from "./ledger/firestore-store.js";
 import { stdoutLogger } from "./log.js";
 import { start } from "./start.js";
@@ -27,7 +28,8 @@ async function main(): Promise<void> {
   const config = parseConfig(JSON.parse(readFileSync(configPath, "utf8")));
 
   const endpoints = new Map<number, string>();
-  for (const chainId of new Set(config.accounts.flatMap((account) => account.chains.map((chain) => chain.chainId)))) {
+  const accounts = [...config.accounts, ...config.accountsBeingCreated];
+  for (const chainId of new Set(accounts.flatMap((account) => account.chains.map((chain) => chain.chainId)))) {
     const endpoint = process.env[`SIGNER_NODE_ENDPOINT_${chainId}`];
     if (endpoint === undefined || !endpoint.startsWith("https://")) {
       throw new Error(`SIGNER_NODE_ENDPOINT_${chainId} is not set to an https URL`);
@@ -40,6 +42,7 @@ async function main(): Promise<void> {
   const { server } = await start({
     config,
     keyFor: (account) => new KmsRestKey(account.kmsKeyVersion, tokens, fetchFn),
+    creationKmsFor: (account) => new KmsRestCreation(account.kmsCryptoKey, tokens, fetchFn),
     ledgerStore: new FirestoreStore(config.firestore.project, config.firestore.database, tokens, fetchFn),
     chainNonces: new JsonRpcNonceReader(endpoints, fetchFn),
     chainCaller: new JsonRpcChainCaller(endpoints, fetchFn),

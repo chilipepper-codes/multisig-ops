@@ -165,9 +165,15 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
      attempt's status and every hash signed for it. As built before it,
      a fee increase for an approval was refused, so a stuck approval
      could not be hurried.
-   - **Next:** creation and operations (the import, break-glass, the Pulumi
-     program, the runbook); the templates left for later in
-     `signer/README.md`.
+   - **In review: the wallet's creation by import** (ADR-003 section 8,
+     "How it is built"): an account in the signer's configuration either
+     has a key or is being created; the signer creates the import job,
+     imports the key the browser wrapped, never twice, and reports the
+     address, which the owner checks against the seed and pins with a
+     deploy. Not yet run against the real KMS.
+   - **Next:** the deployment side (the image, the Pulumi program with
+     its alerts, break-glass, the runbook); the templates left for later
+     in `signer/README.md`.
 
 2b. **The guard's trading checks on the trading wallet** (owner,
    2026-12-23; ADR-002 D30, D34, D37, D38; ADR-003 section 6b). **Not

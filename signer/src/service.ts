@@ -24,9 +24,14 @@
 //
 // The status reads (attemptStatus, nonceStatus) read the ledger only: no
 // key, no chain, no policy, no quote (ledger/status.ts).
+//
+// An account being created (section 8) has no address and no key: every
+// signing request for it is refused, a status read finds nothing, and
+// creation() hands out the one thing that works for it.
 
 import type { Address, Hex } from "viem";
-import { findAccount, findChain, type AccountConfig, type ChainConfig, type SignerConfig } from "./config.js";
+import { findAccount, findAccountBeingCreated, findChain, type AccountConfig, type ChainConfig, type SignerConfig } from "./config.js";
+import type { WalletCreation } from "./creation/wallet-creation.js";
 import { unsignedTransaction, type Intent } from "./intent.js";
 import { readAttemptStatus, readNonceStatus, statusView, type NonceStatus, type StatusView } from "./ledger/status.js";
 import { MalformedRecord } from "./ledger/records.js";
@@ -88,6 +93,8 @@ export interface ServiceParts {
   readonly config: SignerConfig;
   /** One key per account id, checked against the configured address at startup. */
   readonly keys: ReadonlyMap<string, SigningKey>;
+  /** One per account being created, by account id. */
+  readonly creations: ReadonlyMap<string, WalletCreation>;
   readonly policyFor: (account: AccountConfig) => AccountPolicy;
   readonly neverSendTwice: NeverSendTwice;
   /** For recording ways out, and the account view's budget; the trade rules reach it through neverSendTwice. */
@@ -142,6 +149,14 @@ export class SignerService {
         },
       })),
     };
+  }
+
+  /**
+   * The creation of an account that is being created; a refusal when the
+   * account has its key already; undefined when there is no such account.
+   */
+  creation(id: string): WalletCreation | Refusal | undefined {
+    return findAccount(this.parts.config, id) === undefined ? this.parts.creations.get(id) : refuse("account-has-a-key");
   }
 
   /** What is held for an attempt, by its id; undefined when the account, chain or attempt is unknown. */
@@ -286,6 +301,7 @@ export class SignerService {
     if (new Set(intents.map((intent) => intent.attemptId)).size !== intents.length) {
       return refuse("bundle-attempts-not-distinct");
     }
+    if (findAccountBeingCreated(this.parts.config, first.account) !== undefined) return refuse("account-has-no-key");
     const account = findAccount(this.parts.config, first.account);
     const key = this.parts.keys.get(first.account);
     if (account === undefined || key === undefined) return refuse("unknown-account");

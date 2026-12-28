@@ -42,7 +42,7 @@ import { readSwap } from "../../src/templates/templates.js";
 import { NATIVE } from "../../src/trade-config.js";
 import { ANVIL_KEY_0 } from "../support/anvil.js";
 import { FakeKey } from "../support/fake-key.js";
-import { fakeCallers } from "../support/fakes.js";
+import { fakeCallers, noCreationKms } from "../support/fakes.js";
 import { RecordingLogger } from "../support/harness.js";
 import { MemoryStore } from "../support/memory-store.js";
 import { anvilBinary, localFetch, startAnvil, type RunningAnvil } from "./anvil.js";
@@ -126,8 +126,9 @@ describe.skipIf(binary === null && !inCi).each(VECTORS_RUN.map((name) => [name] 
     const store = new MemoryStore();
     const key = new FakeKey(ANVIL_KEY_0);
     const { service } = await start({
-      config: { instance: "fork", audience: "https://signer-fork.invalid", callers: [], firestore: { project: "fork", database: "(default)" }, accounts: [account] },
+      config: { instance: "fork", audience: "https://signer-fork.invalid", callers: [], firestore: { project: "fork", database: "(default)" }, accounts: [account], accountsBeingCreated: [] },
       keyFor: () => key,
+      creationKmsFor: noCreationKms,
       ledgerStore: store,
       chainNonces: new JsonRpcNonceReader(endpoints, fetchLocal),
       chainCaller: new JsonRpcChainCaller(endpoints, fetchLocal),

@@ -12,23 +12,30 @@
 //                               signed there for it, and the ways out
 //                               recorded there (best effort). Read from the
 //                               ledger alone: no key, no chain, no quote.
-// Every call passes the caller check first. The import endpoints of
-// section 8 are a later slice.
+//   POST /v1/accounts/{account}/import-job
+//   POST /v1/accounts/{account}/import
+//                               the wallet's creation (section 8): the import
+//                               job, and the import of the wrapped key. Both
+//                               refuse once the account has a key. While an
+//                               account is being created, its GET answers how
+//                               far the creation is instead.
+// Every call passes the caller check first.
 //
 // Status codes: 200 signed or described; 400 a malformed request (an attempt
 // id the intent parser would not accept); 401 no valid identity token; 403 a
 // caller not on the list; 404 an unknown path, account or chain, or nothing
 // held for that attempt or at that nonce; 422 a refusal under a rule; 503 a
-// status read that could not reach the ledger (the refusal
-// `ledger-unavailable`; a signing request refused under that rule answers
+// status read or a creation call that could not reach the ledger or KMS (the
+// refusals `ledger-unavailable` and `key-service-unavailable`; a signing request refused under that rule answers
 // 422, as every refusal of a signature does); 500 an internal error (nothing
 // signed).
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { CallerCheck } from "../auth/caller-check.js";
+import { MAX_IMPORT_BODY_BYTES, parseImportRequest } from "../creation/import-request.js";
 import { ATTEMPT_ID, parseSignRequest } from "../intent.js";
 import type { Logger } from "../log.js";
-import { isRefusal, refuse, type Refusal } from "../refusal.js";
+import { isRefusal, refuse, type Refusal, type Rule } from "../refusal.js";
 import type { SignerService } from "../service.js";
 import { InvalidInput } from "../strict-json.js";
 
@@ -53,6 +60,7 @@ async function handle(
   const path = new URL(request.url ?? "/", "http://signer.invalid").pathname;
   const accountMatch = /^\/v1\/accounts\/([a-z][a-z0-9-]{0,62})$/.exec(path);
   const statusMatch = /^\/v1\/accounts\/([a-z][a-z0-9-]{0,62})\/chains\/([1-9][0-9]{0,15})\/(attempts|nonces)\/([^/]+)$/.exec(path);
+  const creationMatch = /^\/v1\/accounts\/([a-z][a-z0-9-]{0,62})\/(import-job|import)$/.exec(path);
   const route =
     request.method === "POST" && path === "/v1/sign"
       ? "sign"
@@ -60,7 +68,9 @@ async function handle(
         ? "account"
         : request.method === "GET" && statusMatch !== null
           ? "status"
-          : undefined;
+          : request.method === "POST" && creationMatch !== null
+            ? "creation"
+            : undefined;
   if (route === undefined) {
     request.resume();
     send(response, 404, { error: "not-found" });
@@ -79,13 +89,24 @@ async function handle(
     return;
   }
 
+  if (route === "creation") {
+    await answerCreation(request, response, service, creationMatch as RegExpExecArray);
+    return;
+  }
+
   if (route === "account") {
-    const view = await service.account((accountMatch as RegExpExecArray)[1] as string);
+    const id = (accountMatch as RegExpExecArray)[1] as string;
+    const creation = service.creation(id);
+    if (creation !== undefined && !isRefusal(creation)) {
+      sendRead(response, await creation.view());
+      return;
+    }
+    const view = await service.account(id);
     send(response, view === undefined ? 404 : 200, view ?? { error: "not-found" });
     return;
   }
 
-  const body = await readJsonBody(request);
+  const body = await readJsonBody(request, MAX_BODY_BYTES);
   if (body.result === "refused") {
     send(response, 400, body);
     return;
@@ -133,12 +154,51 @@ async function answerStatus(response: ServerResponse, service: SignerService, ma
     }
     view = await service.nonceStatus(account, chainId, Number(key));
   }
+  sendRead(response, view);
+}
+
+/**
+ * The wallet's creation. An account that has its key is refused before the
+ * body is read, and the body of an import is never logged or quoted.
+ */
+async function answerCreation(
+  request: IncomingMessage,
+  response: ServerResponse,
+  service: SignerService,
+  match: RegExpExecArray,
+): Promise<void> {
+  const creation = service.creation(match[1] as string);
+  if (creation === undefined || isRefusal(creation) || match[2] === "import-job") {
+    request.resume(); // the import job takes no body
+    sendRead(response, creation === undefined || isRefusal(creation) ? creation : await creation.importJob());
+    return;
+  }
+  const body = await readJsonBody(request, MAX_IMPORT_BODY_BYTES);
+  if (body.result === "refused") {
+    send(response, 400, body);
+    return;
+  }
+  let wrappedKey;
+  try {
+    wrappedKey = parseImportRequest(body.json);
+  } catch (error) {
+    if (!(error instanceof InvalidInput)) throw error;
+    send(response, 400, refuse("malformed-request", error.message));
+    return;
+  }
+  sendRead(response, await creation.importKey(wrappedKey));
+}
+
+/** 404 for nothing, 503 when the ledger or KMS cannot be reached, 422 for any other refusal, else 200. */
+function sendRead(response: ServerResponse, view: object | undefined): void {
   if (view === undefined) send(response, 404, { error: "not-found" });
-  else if (isRefusal(view)) send(response, view.rule === "ledger-unavailable" ? 503 : 422, view);
+  else if (isRefusal(view)) send(response, UNREACHABLE.includes(view.rule) ? 503 : 422, view);
   else send(response, 200, view);
 }
 
-async function readJsonBody(request: IncomingMessage): Promise<{ result: "read"; json: unknown } | Refusal> {
+const UNREACHABLE: readonly Rule[] = ["ledger-unavailable", "key-service-unavailable"];
+
+async function readJsonBody(request: IncomingMessage, maximumBytes: number): Promise<{ result: "read"; json: unknown } | Refusal> {
   if (!(request.headers["content-type"] ?? "").startsWith("application/json")) {
     request.resume();
     return refuse("malformed-request", "The body must be application/json.");
@@ -147,7 +207,7 @@ async function readJsonBody(request: IncomingMessage): Promise<{ result: "read";
   let size = 0;
   for await (const chunk of request as AsyncIterable<Buffer>) {
     size += chunk.length;
-    if (size > MAX_BODY_BYTES) {
+    if (size > maximumBytes) {
       request.resume();
       return refuse("malformed-request", "The body is too large.");
     }

@@ -4,7 +4,8 @@ The only identity allowed to ask Cloud KMS to sign. The engine in
 portfolio-tools sends it an intent and gets back a signed transaction or a
 refusal naming its rule. The specification is
 [ADR-003](../docs/decisions/003-signer-build.md); this release holds its
-first two slices, "the core" and the trading wallet's policy. Security-critical: the owner reads every line before it
+first two slices, "the core" and the trading wallet's policy, and the
+signer's part of the third, the wallet's creation. Security-critical: the owner reads every line before it
 merges.
 
 ## What this release does
@@ -20,6 +21,12 @@ merges.
   `GET /v1/accounts/{account}/chains/{chainId}/nonces/{nonce}`: what the
   ledger holds for an attempt, or at a nonce, with every hash signed there
   for it ("The status reads" below). They read the ledger only and write
+  nothing.
+- `POST /v1/accounts/{account}/import-job` and
+  `POST /v1/accounts/{account}/import`: **create the wallet** from a key
+  wrapped in the owner's browser ("Creating the wallet" below). Both refuse
+  once the account has a key. While an account is being created, its
+  `GET /v1/accounts/{account}` answers how far the creation is, and it signs
   nothing.
 - Raises the fees of a **bundle's transactions one by one**, an approval
   alone included, or of the whole bundle at once ("Replacing a transaction"
@@ -56,6 +63,11 @@ merges.
 | `src/start.ts` | Builds the service; refuses to start if a key's address is not the configured one |
 | `src/config.ts` | The instance's configuration, validated by hand (section 9) |
 | `src/intent.ts` | The request body read into intents, strictly; the hashes the ledger keeps |
+| `src/creation/wallet-creation.ts` | The wallet's creation (section 8): the import job, the import and never a second one, what the account shows meanwhile |
+| `src/creation/import-record.ts` | The ledger's record of the import, claimed before KMS is asked |
+| `src/creation/import-request.ts` | The body of `/import`, read strictly |
+| `src/creation/creation-kms.ts` | What the creation needs from KMS, behind an interface |
+| `src/creation/wrap-private-key.ts` | What the browser does: the key's PKCS #8 and its wrapping. WebCrypto only, no import; the service never calls it, the app is to use the same file |
 | `src/strict-json.ts` | The validation helpers both of the above use |
 | `src/refusal.ts` | Every rule's name and its sentence for the owner |
 | `src/service.ts` | The order of the checks: shape, way out, an approval's replacement, policy, ceiling, ledger, key; the status reads |
@@ -89,6 +101,7 @@ merges.
 | `src/chain/nonce-reader.ts` | The chain's nonce for the account, over JSON-RPC |
 | `src/kms/signing-key.ts` | The key's interface: public key, sign a digest |
 | `src/kms/kms-rest.ts` | That interface over Cloud KMS's REST API |
+| `src/kms/kms-rest-creation.ts` | The creation's calls over Cloud KMS's REST API |
 | `src/kms/der.ts` | The DER signature read strictly; low-S normalisation |
 | `src/kms/public-key.ts` | The PEM public key read strictly; its address |
 | `src/signing/sign-transaction.ts` | The signed EIP-1559 transaction's assembly and the recovery id |
@@ -127,7 +140,8 @@ The process reads `SIGNER_CONFIG` (the configuration file's path), `PORT`,
 and `SIGNER_NODE_ENDPOINT_<chainId>` for each configured chain (the
 deployment fills it from the secret the configuration names). It refuses to
 start on an invalid configuration, a missing endpoint, or a key whose
-address is not the configured one.
+address is not the configured one. For an account being created there is no
+key to check, and nothing is asked of KMS at start.
 
 ## Not yet proved against the real services
 
@@ -407,6 +421,135 @@ swap reads as `swap`.
   complete part, with `waysOut` empty. A record or an index entry that
   cannot be read fails the read (`ledger-inconsistent`).
 
+## Creating the wallet
+
+ADR-003 section 8. The key is made from a seed phrase in the owner's
+browser; only the key wrapped to a KMS import job leaves it.
+
+**An account has one of two shapes in the configuration.** Any other mix
+refuses the start.
+
+| | It has a key | It is being created |
+|---|---|---|
+| Fields | `id`, `kind`, `chains`, `address`, `kmsKeyVersion` | `id`, `kind`, `chains`, `kmsCryptoKey` |
+| At start | The key must give the address | Nothing is asked of KMS |
+| Signs | As its policy allows | Nothing, a way out included: `account-has-no-key` |
+| Status reads | From the ledger | 404, as for an empty ledger (the ledger is keyed by the address, and there is none) |
+| Creation endpoints | `account-has-a-key` | Work |
+
+`kmsCryptoKey` is the crypto key's name without a version
+(`projects/…/locations/…/keyRings/…/cryptoKeys/…`), the key's own name at
+most 50 characters. It may not be the key of another account.
+
+**The steps.**
+
+1. The owner creates an empty crypto key: purpose `ASYMMETRIC_SIGN`,
+   protection level `HSM`, algorithm `EC_SIGN_SECP256K1_SHA256`, import-only,
+   with no first version. The owner grants the service account the creation's
+   permissions (below), puts the account in the configuration in its second
+   shape, and deploys.
+2. The app calls `POST …/import-job` until `state` is `import-job-active`.
+   The answer then carries the job's public key and expiry. The first call
+   creates the job; the others return it. Google's guide says that a job can
+   take a few minutes to become active, and it expires after three days. A
+   call within an hour of that expiry, or after it, creates the next one:
+   the owner still has the seed's screen to go through.
+3. The browser makes the seed, shows it, has some of its words repeated,
+   and wraps the key with `wrapPrivateKey(privateKey, the job's public
+   key)`. It derives the public key the encoding carries from the private
+   key itself.
+4. The app calls `POST …/import` with `{ "wrappedKey": base64 }`, and
+   nothing else: the signer uses the job it last handed out. A key wrapped
+   to that job imports until the job expires.
+5. The app reads `GET /v1/accounts/{account}` until `state` is `imported`.
+   `keyVersion` then holds the version's full `name`, the `address`
+   derived from its public key, and `importedByThisSigner`.
+6. **The owner compares that address with the one the seed gives in an
+   ordinary wallet**, replaces `kmsCryptoKey` with `address` and
+   `kmsKeyVersion` in the configuration, takes the creation's permissions
+   away, and deploys. It is an ordinary account from then on.
+
+**The answers.** Both endpoints answer `{ state, importJob, keyVersion }`,
+and the account's `GET` answers the same under `creation` beside `id`,
+`kind` and `instance`. It has no `address` of its own until one is pinned, so
+nothing can take the derived one for a deposit address.
+
+| `state` | Meaning |
+|---|---|
+| `no-import-job` | None yet, or the last one expired |
+| `import-job-pending`, `import-job-active` | `importJob` holds its state, public key (PEM, once active) and expiry |
+| `import-pending`, `imported` | `keyVersion` holds the version, its address once imported, and `importedByThisSigner`: true only for the version KMS answered this signer's import with. False for a version that was in the crypto key before, was made outside this service, or showed up after an import that got no answer: the key's audit log says who made it |
+| `import-failed` | KMS made the version and could not import into it; `failureReason` is KMS's own. It can be tried again |
+| `import-outcome-unknown` | An import was started and KMS shows nothing for it. See below |
+| `key-version-not-usable` | The version is disabled, destroyed, or in a state this signer does not know. The owner looks at it |
+
+**Never import twice.** The account's crypto key gets at most one usable
+version through this service.
+
+- The import is claimed in the ledger (`wallet-imports/`, one record per
+  crypto key) before KMS is asked. Two requests at once: one claims, the
+  other gets `ledger-conflict`.
+- Nothing is imported while the crypto key holds any version that is not
+  `IMPORT_FAILED`. A destroyed one counts: KMS can restore it from its
+  original material. So does a state this signer does not know.
+- **The same wrapped key again** (a retry, a lost response) reports what
+  the crypto key holds and imports nothing. Another wrapped key is refused,
+  `import-already-made`. The padding is random, so wrapping the same private
+  key again gives another wrapped key: a retry sends the same bytes.
+- **An import that failed**, and that KMS answered, can be tried again with
+  no edit of the ledger: wrap the key again and send it. KMS has discarded what was sent and numbers
+  the next version one higher, so the version to pin may be `…/2`. The signer
+  never imports into the failed version, which would need a permission that
+  also changes the state of versions.
+- **An import that KMS refused** (`import-rejected`: a missing permission, for
+  example) made nothing, and may be sent again as it is.
+- **A version is this signer's only when KMS answered with it.** After an
+  import that got no answer, a version numbered next may be anyone's. A usable
+  one is shown with its address and `importedByThisSigner: false`, and blocks
+  every further import. A failed one changes nothing: it does not free the
+  claim, since the signer's own request could still land.
+- **An outcome that stays unknown** (no answer came, and the crypto key holds
+  no usable version) is not tried again, however long it has been: the first
+  could still land, and Google documents no limit after which it cannot. If the account
+  still reads `import-outcome-unknown` after a few minutes, **the owner creates
+  a new crypto key, names it in `kmsCryptoKey`, and deploys**; the creation
+  starts over on a clean record. The ledger is never edited by hand. The old
+  key is left unused, and a version that appears in it later is destroyed.
+
+**What the service account needs.** Read from each method's reference page.
+
+| Permission | On | For | Kept afterwards |
+|---|---|---|---|
+| `cloudkms.cryptoKeys.get` | the crypto key | that it is import-only, HSM, for signing | no |
+| `cloudkms.cryptoKeyVersions.list` | the crypto key | that no usable version exists; the import's state | no |
+| `cloudkms.cryptoKeyVersions.create` | the crypto key | the import | **never** |
+| `cloudkms.importJobs.create` | the key ring | the import job | **never** |
+| `cloudkms.importJobs.get` | the key ring | the job's state and public key | no |
+| `cloudkms.importJobs.useToImport` | the key ring | the import | **never** |
+| `cloudkms.cryptoKeyVersions.viewPublicKey` | the crypto key | the address; every start | yes |
+| `cloudkms.cryptoKeyVersions.useToSign` | the crypto key | signing; not used by the creation | yes |
+
+The predefined role `roles/cloudkms.importer` does not hold
+`cryptoKeyVersions.create`, so it is not enough by itself.
+`cryptoKeyVersions.update` is asked for only by an import into an existing
+version, which this service never does. The fake KMS checks these permissions
+on every call, so the tests prove the list against the documentation, not
+against the real service.
+
+**What is never written.** The wrapped key and the body of `/import` are in
+no log line, no refusal and no document; the ledger holds the wrapped key's
+SHA-256.
+
+**To verify on the test instance, with a throwaway test key** (ADR-003, "To
+verify at build"): that a secp256k1 key wrapped by a browser imports into an
+HSM key. Steps 1 to 5 above with the well-known anvil key
+`0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d`, and
+step 3 done by `wrapPrivateKey` in the browser the owner uses. Expected:
+`imported`, at `…/cryptoKeyVersions/1`, with the address
+`0x70997970C51812dc3A010C7d01b50e0d17dc79C8`. If it reads `import-failed`,
+its `failureReason` says why. Then pin it, deploy, and sign one testnet
+transaction.
+
 ## Status codes
 
 200 signed or described; 400 a malformed request, or an attempt id the
@@ -414,9 +557,10 @@ intent parser would not accept; 401 no valid identity token; 403 a caller
 not on the list; 404 an unknown path, account or chain, or nothing held for
 that attempt or at that nonce; 422 a refusal under a rule (a status read
 that finds a record it cannot read answers `ledger-inconsistent` here); 503
-a status read that could not reach the ledger (`ledger-unavailable`; a
-signing request refused under that rule answers 422, as every refused
-signature does); 500 an internal error, nothing signed.
+a status read or a creation call that could not reach the ledger
+(`ledger-unavailable`) or Cloud KMS (`key-service-unavailable`); a signing
+request refused under the first answers 422, as every refused signature
+does; 500 an internal error, nothing signed.
 
 ## The quote
 

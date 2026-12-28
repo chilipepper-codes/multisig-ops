@@ -112,7 +112,10 @@ describe("anything else", () => {
     ["POST", "/v1/accounts/trading"],
     ["GET", "/v1/accounts/Trading"],
     ["GET", "/"],
-    ["POST", "/v1/accounts/trading/import"],
+    ["GET", "/v1/accounts/trading/import"],
+    ["GET", "/v1/accounts/trading/import-job"],
+    ["POST", "/v1/accounts/nobody/import"],
+    ["POST", "/v1/accounts/nobody/import-job"],
   ])("%s %s is not found", async (method, path) => {
     const { port } = await serve();
     expect(await call(port, method, path, engine)).toMatchObject({ status: 404, body: { error: "not-found" } });
