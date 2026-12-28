@@ -1039,6 +1039,30 @@ Changing it is a deploy by the owner.
   holds Owner. The runbook does both and deploys nothing while frozen.
   Either freeze also stops the signer's own ways out; the seed is then
   the way out.
+- **Funds leave a frozen wallet with the seed, never by enabling the key
+  again** (review and owner, 2026-12-28). The first runbook took them
+  out with break-glass, the version enabled again and the signer still
+  revoked. Nothing proved that the revocation had taken effect, and a
+  deploy puts the grant back, so that step could hand the key back to a
+  compromised signer. The seed goes on a device that never held the
+  Google account or the project, and the wallet is replaced afterwards.
+  Break-glass is for a signer that is down or refuses, with nothing
+  suspected. The alternative, a frozen state in the Pulumi program that
+  keeps the signer revoked across deploys, was not built: the seed is
+  simpler and does not depend on Google at all. A deploy while frozen
+  (to put an alert back) waits until the version shows disabled, and
+  the revocation is run again after it.
+- **Every command on the key takes it from the configuration's pinned
+  `kmsKeyVersion`** (review, 2026-12-28). The first runbook named the
+  crypto key `trading` in the freeze, its check, the undo and
+  break-glass, while a wallet started again after an import of unknown
+  outcome is in `trading-2`: the freeze would have stopped an empty key.
+  The runbook now reads the key version, the key and the address from
+  `signer/config/live.json`, the commands stop when they are not set,
+  the freeze's check lists every version of every key in the ring, and
+  `signer/scripts/pinned-key.ts` asks KMS that each pinned version gives
+  its wallet's address (it reads the public key, and signs nothing).
+  The freeze is rehearsed with the wallet in a second key.
 - **Break-glass** (`signer/scripts/break-glass.ts`) signs one EIP-1559
   transaction with the owner's own access token, shows it decoded, asks
   for a typed confirmation in a terminal, refuses when the key does not

@@ -29,8 +29,8 @@ wallet, rehearse break-glass, small round trip.
 
 ## Every session
 
-Needs Node 22, `corepack`, Docker with buildx, `gcloud` and the Pulumi CLI
-(3.283.0, the version of the program's SDK).
+Needs Node 22, `corepack`, Docker with buildx, `gcloud`, `jq` and the Pulumi
+CLI (3.283.0, the version of the program's SDK).
 
 ```sh
 export PROJECT=example-signer-project REGION=europe-west1
@@ -40,6 +40,38 @@ gcloud auth login                       # for gcloud and docker
 gcloud config set project "$PROJECT"
 gcloud auth application-default login   # for Pulumi
 ```
+
+**The wallet's key**, once it is pinned ([Create the wallet](#create-the-wallet),
+step 6). Every command on the key in this runbook uses these three, never a
+name typed by hand: a wallet started again in a second crypto key is not in
+`trading`, and a freeze of `trading` would leave it working. From the
+repository's root, on the commit that is deployed:
+
+```sh
+export KEY_VERSION="$(jq -er '.accounts[] | select(.id == "trading") | .kmsKeyVersion' signer/config/live.json)"
+export KEY="${KEY_VERSION%/cryptoKeyVersions/*}"
+export WALLET="$(jq -er '.accounts[] | select(.id == "trading") | .address' signer/config/live.json)"
+echo "$KEY_VERSION"; echo "$WALLET"
+```
+
+Expected: a full key version name (`projects/…/cryptoKeys/…/cryptoKeyVersions/N`)
+and an address. Compare the address with the wallet you funded, on an
+explorer. `trading` in these lines is the account's name in the
+configuration, not the key's. These lines read a file and ask nothing of
+Google: in an emergency they are all that comes before [Freeze](#freeze).
+
+Then, when there is no hurry, that this key version is that wallet's:
+
+```sh
+(cd signer && pnpm install --frozen-lockfile && pnpm exec tsc -p tsconfig.scripts.json &&
+  BREAK_GLASS_ACCESS_TOKEN="$(gcloud auth print-access-token)" \
+    node dist/tools/scripts/pinned-key.js --config config/live.json)
+```
+
+Expected: `trading: projects/… gives 0x…, the address the configuration pins`.
+It reads the key's public key and signs nothing. If it names another address,
+the configuration on this machine is not the wallet's: stop, and find the
+deployed one before any command on the key.
 
 At the end of every session, whatever happened in it:
 
@@ -289,8 +321,8 @@ The signer can import a key only between steps 1 and 7.
 4. **(app) Create the wallet in the app.** The import job takes a few minutes
    to be ready and expires after three days. The app shows the seed once: write
    it on paper, then repeat the words it asks for. Expected: the app ends on
-   "imported", with an address and a key version. Expected on the phone: "a new
-   key version or import job".
+   "imported", with an address and a key version. Expected on the phone: "a key,
+   a key version or an import job was created or changed".
 
    | The app says | Do |
    |---|---|
@@ -301,11 +333,23 @@ The signer can import a key only between steps 1 and 7.
 
 5. **Check the address yourself.** Put the seed in an ordinary wallet, on a
    device you trust with it, and compare every character of its first address
-   with the one the app shows. If they differ, stop: do not fund it. The
-   signer's read of the account must also say `importedByThisSigner: true`; if
-   it says `false`, the version was not made by this creation: stop and find
-   out who made it. Remove the
+   with the one the app shows. If they differ, stop: do not fund it. Remove the
    seed from that wallet afterwards. The seed on paper is the last way out.
+
+   The signer's read of the account must also say `importedByThisSigner: true`.
+   `false` means the signer does not know that it made this version: its
+   request got no answer, or someone else imported one. The key's audit log
+   names who did:
+
+   ```sh
+   gcloud logging read 'protoPayload.methodName:"ImportCryptoKeyVersion"' --freshness=7d \
+     --format='table(timestamp, protoPayload.authenticationInfo.principalEmail, protoPayload.resourceName, protoPayload.status.code)'
+   ```
+
+   Expected: one entry without an error code, by `$SIGNER`, at the time of
+   your creation. With that and the address equal to the seed's, it is your
+   import: go on. Another account, or a second entry: stop, and start again in
+   a new key with a new seed.
 6. **Pin the key.** In `config/live.json`, replace `kmsCryptoKey` with
 
    ```json
@@ -313,14 +357,15 @@ The signer can import a key only between steps 1 and 7.
    "kmsKeyVersion": "projects/…/cryptoKeyVersions/N"
    ```
 
-   Copy the key version **as the signer reports it**: `N` is not always 1.
-   Check that it is the only usable one:
+   Copy the key version **as the signer reports it**: `N` is not always 1, and
+   the key is not always `trading`. Then set the key's three variables
+   ([Every session](#every-session)) and check that it is the only usable one:
 
    ```sh
-   gcloud kms keys versions list --key=trading --keyring=signer --location="$REGION"
+   gcloud kms keys versions list --key="${KEY:?}"
    ```
 
-   Expected: that version `ENABLED`, and no other in that state.
+   Expected: `$KEY_VERSION` `ENABLED`, and no other in that state.
 7. **Close the window.** Delete the `signer:walletCreation` line, then
    [build and push](#build-and-push-the-image) and [deploy](#deploy). Expected
    in the preview: the key ring's policy `key-ring` back to empty, and the
@@ -328,7 +373,7 @@ The signer can import a key only between steps 1 and 7.
 
    ```sh
    gcloud kms keyrings get-iam-policy signer --location="$REGION"
-   gcloud kms keys get-iam-policy trading --keyring=signer --location="$REGION"
+   gcloud kms keys get-iam-policy "${KEY:?}"
    ```
 
    Expected: no binding on the ring; on the key, `walletKeySign` for the signer
@@ -354,8 +399,11 @@ The signer can import a key only between steps 1 and 7.
    build, deploy, and go on from step 4. Make a **new** seed; destroy the paper
    of the first.
 3. If a version shows up later in the first key, destroy it:
-   `gcloud kms keys versions destroy N --key=trading --keyring=signer --location="$REGION"`.
-   Read the key's name twice.
+   `gcloud kms keys versions destroy N --key=THE_ABANDONED_KEY --keyring=signer --location="$REGION"`.
+   It is not `$KEY`. Read the key's name twice.
+4. From here on the wallet is in the new key. Nothing below names a key: after
+   step 6, set the key's three variables again
+   ([Every session](#every-session)) and [rehearse the freeze](#freeze) on it.
 
 ## Change the signer's configuration
 
@@ -414,11 +462,15 @@ section 6b, which is a flag in the ledger and not built yet.
 
 **If in doubt, do both, at once, and think after.** Freezing loses nothing.
 
+The commands take the wallet's key from `$KEY_VERSION` and `$KEY`
+([Every session](#every-session)): three lines that read the configuration,
+with no network. They stop with an error if the variables are not set.
+
 ```sh
-# A. The key version stops working, for everybody.
-gcloud kms keys versions disable N --key=trading --keyring=signer --location="$REGION"
-# B. The signer loses its permission on the key.
-gcloud kms keys remove-iam-policy-binding trading --keyring=signer --location="$REGION" \
+# A. The wallet's key version stops working, for everybody.
+gcloud kms keys versions disable "${KEY_VERSION:?set the key's variables first}"
+# B. The signer loses its permission on the wallet's key.
+gcloud kms keys remove-iam-policy-binding "${KEY:?set the key's variables first}" \
   --member="serviceAccount:$SIGNER" --role="projects/$PROJECT/roles/walletKeySign"
 ```
 
@@ -432,45 +484,89 @@ gcloud kms keys remove-iam-policy-binding trading --keyring=signer --location="$
 
 Google recommends the second to cover the delay of the first.
 
-**What neither stops:** a transaction already signed. It can land until its
-nonce is used or its deadline passes. To close a nonce, sign with break-glass a
-transfer of 0 from the wallet to itself, at that nonce and a higher fee. The
-seed also still works.
-
-**While it is frozen**, the ways out through the signer stop too. **Do not
-deploy.** Check it:
+**Check that it is the wallet that is frozen, and not a key beside it.** This
+looks at every key of the ring, whatever the variables say:
 
 ```sh
-gcloud kms keys versions list --key=trading --keyring=signer --location="$REGION"
+for key in $(gcloud kms keys list --keyring=signer --location="$REGION" --format='value(name)'); do
+  gcloud kms keys versions list --key="$key" --format='table[no-heading](name, state)'
+  gcloud kms keys get-iam-policy "$key"
+done
+echo "the wallet is in: $KEY_VERSION"
 gcloud logging read 'protoPayload.methodName=~"AsymmetricSign$"' --freshness=30m --limit=20 \
   --format='table(timestamp, protoPayload.authenticationInfo.principalEmail, protoPayload.status.code)'
 ```
 
-Expected: `DISABLED`, and no signature after the freeze without an error code.
+Expected: no version `ENABLED` in any key, the wallet's own shown `DISABLED`;
+no binding on any key; no signature after the freeze without an error code.
+A version still `ENABLED`, in any key: disable it by the name the list
+printed, `gcloud kms keys versions disable THE_NAME_AS_PRINTED`, and only then
+ask why it was there.
 
-**To take the funds out while frozen:** if your own account is safe, undo A,
-keep B, and use [Break-glass](#break-glass). If it is not, use the seed in an
-ordinary wallet, and send everything to a wallet that never touched this
-machine.
+**What neither stops:** a transaction already signed. It can land until its
+nonce is used or its deadline passes. The seed also still works.
 
-**To undo**, once you know what happened:
+**While it is frozen**, the ways out through the signer stop too, and so does
+[Break-glass](#break-glass). **Do not deploy:** `pulumi up` gives the signer
+its permission back (B). If something has to be deployed while frozen (an
+alert put back), do it only once the check above shows the wallet's version
+`DISABLED`, and run B again straight after.
+
+**To take the funds out while frozen: with the seed, never by undoing the
+freeze.** Enabling the key again to sign with break-glass would give it back
+to whoever made you freeze: revoking the signer takes minutes, nothing here
+proves that it has taken effect, and a deploy undoes it. So a frozen key
+stays frozen until the incident is over.
+
+1. Take a device that never held this Google account, this repository or the
+   signer's project: a hardware wallet, or a phone or computer wiped for this.
+2. Restore the seed on it. Check that its first address is `$WALLET`.
+3. Send everything to a wallet whose key was never on your usual machine,
+   what is worth most first. A transaction the signer signed before the
+   freeze may land first and use a nonce: if a transfer is refused for its
+   nonce, send it again. To close a nonce without moving anything, send 0 to
+   the wallet itself at that nonce with a higher fee.
+4. The seed has now left its paper. When the incident is over, make a new
+   wallet ([Create the wallet](#create-the-wallet)) instead of unfreezing
+   this one.
+
+**To undo**, only once you know what happened and it is over (after an alert
+that was not you: the last paragraph of [When an alert fires](#when-an-alert-fires)):
 
 ```sh
-gcloud kms keys versions enable N --key=trading --keyring=signer --location="$REGION"
-gcloud kms keys add-iam-policy-binding trading --keyring=signer --location="$REGION" \
+gcloud kms keys versions enable "${KEY_VERSION:?}"
+gcloud kms keys add-iam-policy-binding "${KEY:?}" \
   --member="serviceAccount:$SIGNER" --role="projects/$PROJECT/roles/walletKeySign"
 cd infra/signer && pulumi up --refresh
 ```
 
 Expected: the last command finds nothing to change. The "permissions changed"
-alert fires. Then a small withdrawal from the app. Expected: signed.
+and "a key … was created or changed" alerts fire. Then a small withdrawal
+from the app. Expected: signed.
+
+**Rehearse it**, before the wallet is funded, and again after any
+"Start again in a new key":
+
+- **On the test key, with the wallet in a second crypto key.** On the test
+  instance, start the wallet again in a new key once, on purpose, so that its
+  key is not the first one. Set the variables, freeze, run the check, undo.
+  Expected: the version disabled is the one in the second key, and the check
+  shows no version `ENABLED` in either. This is the case a name typed from
+  memory gets wrong.
+- **On the live wallet**, in whichever key it is: the same four steps.
+  Expected on the phone: "a key … was created or changed" twice (disabled,
+  enabled) and "permissions changed" twice.
 
 ## Break-glass
 
 Signs one transaction with the wallet's key, from your own account, without the
-signer: for when the signer is down, or refuses a way out. **None of the
-signer's rules apply**: no destination list, no budget, no fee ceiling. It
-signs and does not send.
+signer: for when the signer is down, or refuses a way out, **and nothing is
+suspected**. **None of the signer's rules apply**: no destination list, no
+budget, no fee ceiling. It signs and does not send.
+
+**Not while frozen.** It needs the key version enabled, and a frozen key is
+not enabled again to move funds: those leave with the seed
+([Freeze](#freeze)).
 
 **The permission.** If your account is Owner of the project, it can already sign
 (ADR-003 section 12), and there is nothing to grant or take away: skip steps 1
@@ -480,7 +576,7 @@ and 6. Otherwise it needs the grant for as long as you use it.
    key:
 
    ```sh
-   gcloud kms keys add-iam-policy-binding trading --keyring=signer --location="$REGION" \
+   gcloud kms keys add-iam-policy-binding "${KEY:?}" \
      --member="user:YOU@example.com" --role="projects/$PROJECT/roles/walletKeySign"
    ```
 
@@ -497,8 +593,8 @@ and 6. Otherwise it needs the grant for as long as you use it.
    cd signer
    pnpm install --frozen-lockfile && pnpm exec tsc -p tsconfig.scripts.json
    BREAK_GLASS_ACCESS_TOKEN="$(gcloud auth print-access-token)" node dist/tools/scripts/break-glass.js \
-     --key-version "projects/$PROJECT/locations/$REGION/keyRings/signer/cryptoKeys/trading/cryptoKeyVersions/N" \
-     --address 0xTHE_WALLET --chain-id 8453 --nonce 12 \
+     --key-version "${KEY_VERSION:?}" \
+     --address "${WALLET:?}" --chain-id 8453 --nonce 12 \
      --to 0xWHERE_IT_GOES --value-wei 1000000000000000 \
      --gas 21000 --max-fee-per-gas-wei 50000000 --max-priority-fee-per-gas-wei 1000000
    ```
@@ -518,8 +614,7 @@ and 6. Otherwise it needs the grant for as long as you use it.
    would not raise one either: do not fund the wallet until it does.
 6. **Take the grant away** (if step 1 gave it): the command of step 1 with
    `remove-iam-policy-binding`. Expected, from
-   `gcloud kms keys get-iam-policy trading --keyring=signer --location="$REGION"`:
-   the signer alone.
+   `gcloud kms keys get-iam-policy "$KEY"`: the signer alone.
 7. End the [session](#every-session).
 
 **The rehearsal**, twice before the wallet is funded:
@@ -548,9 +643,9 @@ gcloud logging read 'logName:"cloudaudit.googleapis.com" AND (protoPayload.metho
 |---|---|---|
 | `signature-by-another-identity` | Someone other than the signer asked the wallet's key to sign. Expected only in break-glass. A refused request may raise it too | Someone has your account, or was given the permission. Freeze with **A**: B does not stop them. They can undo A, so move the funds with the seed at once, then recover the account |
 | `ledger-write-by-another-identity` | The ledger was changed from outside: the budget can be reset, or a nonce's record removed. Nothing you do by procedure raises it, except its test | Freeze. The ledger cannot be trusted. Compare what it holds with the chain before you undo |
-| `key-or-import-job-change` | A key, a key version or an import job was created or changed: new key material, **a disabled version enabled again (the freeze undone)**, a version scheduled for destruction (the wallet's key gone when the delay ends), or one restored. Expected while a wallet is created, and when you freeze with A or undo it | Freeze again with A and B. Look at the versions: `gcloud kms keys versions list --key=trading --keyring=signer --location="$REGION"`. One scheduled for destruction is restored with `gcloud kms keys versions restore`. The signer signs only with the version its configuration pins, so a new one alone moves nothing: it shows that someone is inside |
+| `key-or-import-job-change` | A key, a key version or an import job was created or changed: new key material, **a disabled version enabled again (the freeze undone)**, a version scheduled for destruction (the wallet's key gone when the delay ends), or one restored. Expected while a wallet is created, and when you freeze with A or undo it | Freeze again with A and B. Look at the versions of every key: the check under [Freeze](#freeze). One scheduled for destruction is restored with `gcloud kms keys versions restore`. The signer signs only with the version its configuration pins, so a new one alone moves nothing: it shows that someone is inside |
 | `permission-change` | A grant, a service account, a role, or a new API. Expected in a deploy that changes grants, and in the steps above | Undo the grant, then freeze. Compare `gcloud projects get-iam-policy "$PROJECT"` with the first deploy's step 9 |
-| `alerting-or-logging-change` | An alert, a channel, a log sink, an exclusion or a log bucket was created, changed or removed: someone may be silencing the others. Expected in a deploy that changes `alerts.ts`, and when a channel is verified | Freeze. Then `cd infra/signer && pulumi preview --refresh` shows what differs from the program; `pulumi up --refresh` puts it back |
+| `alerting-or-logging-change` | An alert, a channel, a log sink, an exclusion or a log bucket was created, changed or removed: someone may be silencing the others. Expected in a deploy that changes `alerts.ts`, and when a channel is verified | Freeze. Then `cd infra/signer && pulumi preview --refresh` shows what differs from the program, and changes nothing. Putting it back takes `pulumi up --refresh`, which also gives the signer its permission back: run it only once the freeze's check shows the wallet's version `DISABLED`, and run B of the freeze again straight after |
 | `token-for-the-signer-account` | Someone asked Google for a token, or a signature, in the name of the signer's service account. With it they are the signer to the key and to every other log. Never expected: the service gets its token from Cloud Run, not this way **(to confirm on the first deploy; if the service itself raises it, the alert is changed, not ignored)** | Freeze with A. Read who asked: `gcloud logging read 'protoPayload.serviceName="iamcredentials.googleapis.com"' --freshness=1h --format='table(timestamp, protoPayload.authenticationInfo.principalEmail, protoPayload.methodName)'`. Then find the grant that let them: the service account's own policy, and the project's, folder's and organisation's |
 | `new-revision` | Something was deployed on Cloud Run: it can sign anything. Expected in each deploy | Freeze with A and B. Then compare the image: `gcloud run revisions list --service=signer --region="$REGION"` and the digest in `Pulumi.live.yaml` |
 

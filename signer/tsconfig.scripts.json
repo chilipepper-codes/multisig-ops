@@ -5,5 +5,5 @@
     "rootDir": ".",
     "outDir": "dist/tools"
   },
-  "include": ["scripts/break-glass.ts"]
+  "include": ["scripts/break-glass.ts", "scripts/pinned-key.ts"]
 }

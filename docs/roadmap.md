@@ -178,7 +178,9 @@ What each phase builds here, in detail (phase 1 is the tracker's alone):
      project.
    - **Next:** the test instance in dev and the engine's side
      (portfolio-tools); the templates left for later in
-     `signer/README.md`.
+     `signer/README.md`. The test instance must take a second wallet
+     key, so that the freeze is rehearsed with the wallet started again
+     in a new key (`docs/runbook.md`, "Freeze").
 
 2b. **The guard's trading checks on the trading wallet** (owner,
    2026-12-23; ADR-002 D30, D34, D37, D38; ADR-003 section 6b). **Not
