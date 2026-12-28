@@ -942,6 +942,44 @@ Changing it is a deploy by the owner.
   on each. The signer also checks the caller's account against its
   configuration.
 
+**As built (2026-12-26), `infra/signer/` and `signer/Dockerfile`:**
+
+- **The image** is built by the owner on their machine and pushed to the
+  project's Artifact Registry; the service is deployed by digest, never
+  by a tag. No Cloud Build: its service account would be one more
+  identity able to change what signs. Base images are pinned by digest,
+  the final image has no shell and runs as a non-root user, and two
+  builds of one commit give one digest. The instance's configuration
+  file is part of the image, so the digest pins the code and the rules
+  together.
+- **Custom roles, because the predefined ones carry more.** The service
+  account holds: sign and read-public-key on each wallet key (the key's
+  whole policy, and the key ring's, so a grant added by hand on either
+  is removed by the next deploy);
+  get, create and update on the ledger's documents, held to the one
+  database by a condition, with no delete and no list (a deleted record
+  is a nonce that can be signed again); and read on each node endpoint's
+  secret. The engine's service account holds the invoker role. Nobody
+  else is granted anything.
+- **The creation window is one configuration value** that names the key a
+  wallet is being created in. Only then does the service account hold
+  the import permissions of section 8, on that key and on the key ring;
+  removing the value takes them away. The wallet keys are a list, so a
+  second key, for an import whose outcome stayed unknown, is one added
+  line. A key is never removed: destroying it destroys the wallet.
+- **The first deploy creates everything but the service**, since there is
+  no image and no secret value yet. A node endpoint's secret is pinned
+  by its version number, never `latest`, so that another endpoint is a
+  deploy.
+- **The live configuration file** is committed like the test instance's
+  (section 9): it holds the project's id, the service account's address
+  and the wallet's address, and no secret.
+- The program is tested with Pulumi's mocks (the exact list of grants
+  with the window closed and open, no public member anywhere, the key's
+  algorithm and protection, the alert filters against the method names
+  of Google's audit pages), in CI without credentials. It has not been
+  applied to a real project.
+
 ### 11. Alerts and the freeze
 
 - KMS signatures are Data Access audit entries, which are off by default.
@@ -959,6 +997,82 @@ Changing it is a deploy by the owner.
 - Break-glass: a script that signs a transaction with the key from the
   owner's own identity. Rehearsed on the test key, and once on the live
   wallet with a small amount before it is funded (D26).
+
+**As built (2026-12-26):**
+
+- **Audit logs.** Read from Google's pages: a KMS signature is a Data
+  Access entry of type DATA_READ; Firestore's writes are Data Access
+  entries of type DATA_WRITE, configured under Datastore's service name,
+  and the older v1beta1 `Commit` and `BatchWrite` are listed under
+  DATA_READ. So both types are turned on for both services, with no
+  identity exempted. Creating an import job and importing a key version
+  are Admin Activity entries, which are always written. That the entries
+  look so in a real project is the runbook's alert test, to be run once
+  before the wallet is funded.
+- **Seven alerts, not five**, each to an SMS channel and an e-mail channel
+  (Google does not count SMS as fully reliable). The ledger's alert
+  fires on any Firestore method that is not a known read, by any
+  identity but the signer, so a way of writing nobody listed is caught.
+  The key alert takes every change KMS records as Admin Activity, not
+  only a new version or import job: a disabled version enabled again
+  undoes the freeze, and a version destroyed is the wallet's key gone.
+  The revision alert covers every Cloud Run service, job and worker
+  pool, since any of them could run as the signer. The sixth is on any
+  change Monitoring or Logging records as Admin Activity (an alert, a
+  channel, a sink, an exclusion, a log bucket): whoever can change those
+  silences the others. Its own removal may not be delivered, so the
+  runbook keeps a monthly look. The seventh is on a token or signature
+  asked in the name of the signer's service account (the Service Account
+  Credentials API, which Google logs whatever the audit configuration
+  says): someone acting as that account is the signer to every other
+  log, and a grant inherited from a folder or organisation never shows
+  in the project's permission alert.
+- **Limits read:** a policy sends at most one notification every five
+  minutes, and Google stops at 20 a day for each. Someone acting as the
+  signer's service account looks like the signer in the key's and the
+  ledger's logs; the permission, deploy and token alerts show how they
+  got there.
+- **The two freezes are not equal.** Revoking the grant is undone by the
+  next deploy with a refresh, and does not stop an identity that holds
+  the project's Owner role. Disabling the key version survives a deploy,
+  stops everyone, break-glass included, and can be undone by whoever
+  holds Owner. The runbook does both and deploys nothing while frozen.
+  Either freeze also stops the signer's own ways out; the seed is then
+  the way out.
+- **Funds leave a frozen wallet with the seed, never by enabling the key
+  again** (review and owner, 2026-12-28). The first runbook took them
+  out with break-glass, the version enabled again and the signer still
+  revoked. Nothing proved that the revocation had taken effect, and a
+  deploy puts the grant back, so that step could hand the key back to a
+  compromised signer. The seed goes on a device that never held the
+  Google account or the project, and the wallet is replaced afterwards.
+  Break-glass is for a signer that is down or refuses, with nothing
+  suspected. The alternative, a frozen state in the Pulumi program that
+  keeps the signer revoked across deploys, was not built: the seed is
+  simpler and does not depend on Google at all. A deploy while frozen
+  (to put an alert back) waits until the version shows disabled, and
+  the revocation is run again after it.
+- **Every command on the key takes it from the configuration's pinned
+  `kmsKeyVersion`** (review, 2026-12-28). The first runbook named the
+  crypto key `trading` in the freeze, its check, the undo and
+  break-glass, while a wallet started again after an import of unknown
+  outcome is in `trading-2`: the freeze would have stopped an empty key.
+  The runbook now reads the key version, the key and the address from
+  `signer/config/live.json`, the commands stop when they are not set,
+  the freeze's check lists every version of every key in the ring, and
+  `signer/scripts/pinned-key.ts` asks KMS that each pinned version gives
+  its wallet's address (it reads the public key, and signs nothing).
+  The freeze is rehearsed with the wallet in a second key.
+- **Break-glass** (`signer/scripts/break-glass.ts`) signs one EIP-1559
+  transaction with the owner's own access token, shows it decoded, asks
+  for a typed confirmation in a terminal, refuses when the key does not
+  give the wallet's address, and prints the signed transaction without
+  sending it. It reads no configuration of the signer, so a broken one
+  cannot block it. An account that holds the Owner role can already
+  sign, so the grant for the rehearsal changes nothing for it; the
+  runbook covers both cases.
+- An HSM key version costs about 2.50 dollars a month (Google's pricing
+  page, 2026-12-26).
 
 ### 12. The owner's deploy identity (recommended, the owner's to decide)
 
@@ -1082,7 +1196,18 @@ Added on 2026-12-23, each a pull request the owner reads:
   returns for a refused import.
 - The error Firestore returns when the "must not exist" precondition fails.
 - That Firestore's data writes appear in the audit log once turned on, and
-  under which entry type.
+  under which entry type. Read from the documentation on 2026-12-26
+  (section 11): Data Access, DATA_WRITE. Still to see in a real project:
+  the runbook's alert test.
+- That each of the seven alerts fires once, on the live project, before the
+  wallet is funded. One filter rests on a method name Google's page does
+  not give (a bucket's policy change).
+- That the ledger's role (get, create and update on documents, no delete)
+  is enough for the signer's preconditioned writes. No page says so.
+- That Cloud Run's own runtime does not raise the seventh alert: the
+  service is given its token by the platform, and whether that is ever
+  written as a Service Account Credentials entry was not read. To see on
+  the first deploy.
 - That the recovery id search and the low-S normalisation hold on signatures
   from the real KMS, on the test key.
 - The Universal Router's command encoding for v2, v3 and v4 exact-in swaps
@@ -1092,7 +1217,8 @@ Added on 2026-12-23, each a pull request the owner reads:
   (expected: two approvals and the swap). The approval is made with every
   slice whatever the count (section 6). A signed permit in the router's
   calldata is not an option: the signer signs no typed data (section 3).
-- What an HSM key costs a month. Not read.
+- What an HSM key costs a month. Read on 2026-12-26: about 2.50 dollars
+  for a key version.
 - How each first chain's node reports a reverted swap in its receipt (the
   status field and its value), read on the fork; the credit rests on it.
   Read on 2026-12-15 on anvil loaded with Robinhood Chain's and Base's

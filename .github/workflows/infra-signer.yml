@@ -1,0 +1,40 @@
+name: Infra (signer)
+
+# The gate of the live signer's Pulumi program (ADR-003 section 10): lint,
+# typecheck, and the program run under Pulumi's mocks. It checks and never
+# deploys: this repository has no identity in the signer's project, by design,
+# and the owner applies the program from their own machine. No secret, no cloud
+# credential, no `pulumi preview`.
+on:
+  push:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/signer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # pnpm at the version package.json names, through Node's own corepack.
+      - run: corepack enable
+
+      # The lockfile as committed; dependency install scripts are off (.npmrc).
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm gate

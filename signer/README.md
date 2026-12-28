@@ -110,6 +110,8 @@ merges.
 | `test/` | Hermetic tests; `test/support/` holds the fakes, `test/fixtures/` the documented shapes and the real router transactions |
 | `test/fork/` | The templates proved on anvil loaded with committed states (`states/*.json.gz`), the approval reset after each swap, a reverted buy's receipt and credit on each first chain, and a bundle raised part by part on each router |
 | `scripts/capture.ts` | `pnpm capture`: how the router transactions and the fork states were captured |
+| `scripts/break-glass.ts` | The owner's way to sign one transaction with the wallet's key and their own access token, without the service (`docs/runbook.md`, "Break-glass") |
+| `scripts/pinned-key.ts` | The owner's check that the key version each account pins gives that account's address, before any command on the key. Reads the public key, signs nothing (`docs/runbook.md`, "Every session") |
 
 ## Running it
 

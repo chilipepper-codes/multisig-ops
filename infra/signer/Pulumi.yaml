@@ -1,0 +1,9 @@
+name: signer
+runtime:
+  name: nodejs
+  options:
+    packagemanager: pnpm
+description: >
+  The live signer's own cloud project (ADR-003 section 10). Applied by the
+  owner alone, from the owner's machine; its state is in a bucket of the same
+  project, never in Pulumi's cloud. No workflow has an identity here.

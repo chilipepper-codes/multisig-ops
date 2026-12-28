@@ -1,0 +1,6 @@
+node_modules/
+bin/
+# The stack's configuration names the real project, accounts and phone number:
+# it stays on the owner's machine. Pulumi.example.yaml shows its shape.
+Pulumi.*.yaml
+!Pulumi.example.yaml
